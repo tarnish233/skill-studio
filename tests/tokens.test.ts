@@ -37,7 +37,6 @@ describe("token 体量汇总", () => {
       makeGroup({ id: "g2", skillIds: ["b"] }),
     ];
     const project = makeProject({
-      agentIds: ["claude-code"],
       skillIds: ["a"],
       groupIds: ["g1", "g2"],
     });
@@ -47,7 +46,6 @@ describe("token 体量汇总", () => {
 
   it("绑定了已删除的分组时按空处理", () => {
     const project = makeProject({
-      agentIds: ["claude-code"],
       skillIds: ["a"],
       groupIds: ["没了"],
     });
@@ -57,7 +55,6 @@ describe("token 体量汇总", () => {
   it("分组不区分当年用哪个 Agent 创建，绑定后其成员全部并进来", () => {
     const groups = [makeGroup({ id: "g1", skillIds: ["b"] })];
     const project = makeProject({
-      agentIds: ["claude-code"],
       skillIds: ["a"],
       groupIds: ["g1"],
     });
@@ -70,7 +67,6 @@ describe("token 体量汇总", () => {
       makeGroup({ id: "g2", skillIds: ["a", "b"] }),
     ];
     const project = makeProject({
-      agentIds: ["claude-code", "codex"],
       skillIds: [],
       groupIds: ["g1", "g2"],
     });
@@ -78,10 +74,9 @@ describe("token 体量汇总", () => {
     expect(sumTokens(index, projectSkillIds(project, groups)).total).toBe(1700);
   });
 
-  it("还没有 Agent 启用的项目也按成员计算，与分组卡片一致", () => {
+  it("还没启用共享的项目也按成员计算，与分组卡片一致", () => {
     const groups = [makeGroup({ id: "g1", skillIds: ["b"] })];
     const project = makeProject({
-      agentIds: [],
       skillIds: ["a"],
       groupIds: ["g1"],
     });

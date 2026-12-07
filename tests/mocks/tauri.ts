@@ -71,7 +71,6 @@ function defaultResult(command: string): unknown {
       return { activeGroups: {} };
     case "register_skills":
     case "unregister_skills":
-    case "apply_project":
       return emptyReport();
     default:
       return undefined;
@@ -102,6 +101,7 @@ export const codexAgent = makeAgent({
   displayName: "Codex",
   configDir: "/home/u/.codex",
   globalSkillDirs: ["/home/u/.codex/skills", "/home/u/.agents/skills"],
+  projectSkillDir: ".codex/skills",
 });
 
 export const skillOnlyAgents: AgentInfo[] = [
@@ -170,7 +170,7 @@ export function makeProject(
     id: "p1",
     name: "webapp",
     root: "/work/webapp",
-    agentIds: [],
+    deployment: null,
     skillIds: [],
     groupIds: [],
     linkMode: "copy",

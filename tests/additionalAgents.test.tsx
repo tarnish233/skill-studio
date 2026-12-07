@@ -4,7 +4,6 @@ import App from "@/App";
 import { GroupsPage } from "@/pages/GroupsPage";
 import { McpGroupsPage } from "@/pages/McpGroupsPage";
 import { setTarget } from "@/lib/api/transport";
-import { ProjectsPage } from "@/pages/ProjectsPage";
 import { SettingsPage } from "@/pages/SettingsPage";
 import { AgentIcon } from "@/components/common/AgentIcon";
 import { renderWithProviders } from "./utils/render";
@@ -16,7 +15,6 @@ import {
   defaultSettings,
   handlers,
   makeGroup,
-  makeProject,
   makeSkill,
   skillOnlyAgents,
 } from "./mocks/tauri";
@@ -126,32 +124,6 @@ it("offers Pi's native MCP help in Pi's MCP group view", async () => {
     screen.getByRole("button", { name: "Pi MCP 使用说明" }),
   ).toHaveAttribute("aria-expanded", "false");
 });
-
-it.each(skillOnlyAgents)(
-  "writes a project to $displayName alone, into the directory the backend provides",
-  async (agent) => {
-    setup();
-    handlers.set("list_projects", () => [makeProject({ skillIds: ["demo"] })]);
-    handlers.set("scan_skills", () => [
-      makeSkill({ id: "demo", name: "Demo" }),
-    ]);
-    renderWithProviders(<ProjectsPage />);
-    const icon = await screen.findByRole("button", {
-      name: `为 ${agent.displayName} 启用「webapp」`,
-    });
-    // 写到哪个目录由后端提供的 projectSkillDir 决定，写在图标提示里
-    fireEvent.focus(icon);
-    expect(await screen.findByRole("tooltip")).toHaveTextContent(
-      `写到 ${agent.projectSkillDir}`,
-    );
-    fireEvent.click(icon);
-    await waitFor(() =>
-      expect(
-        calls.find((c) => c.command === "set_project_agent")?.args,
-      ).toEqual({ projectId: "p1", agentId: agent.id, enabled: true }),
-    );
-  },
-);
 
 it.each(skillOnlyAgents)(
   "lets a shared group include a skill that lives in $displayName",

@@ -3,7 +3,6 @@ import { Boxes } from "lucide-react";
 import { expect, it } from "vitest";
 import { AgentIcon, agentIcon } from "@/components/common/AgentIcon";
 import { GroupsPage } from "@/pages/GroupsPage";
-import { ProjectsPage } from "@/pages/ProjectsPage";
 import { McpGroupsPage } from "@/pages/McpGroupsPage";
 import { SettingsPage } from "@/pages/SettingsPage";
 import { setTarget } from "@/lib/api/transport";
@@ -19,7 +18,6 @@ import {
   handlers,
   makeAgent,
   makeGroup,
-  makeProject,
   makeSkill,
   skillOnlyAgents,
 } from "./mocks/tauri";
@@ -106,25 +104,6 @@ it("exposes Harness on Skill groups with explicit directory-only limitations", a
   expect(note).toHaveTextContent("平铺");
   expect(note).toHaveTextContent("Profile");
   expect(note).toHaveTextContent(".dsh/skills");
-});
-
-it("deploys a project only to Harness and uses the backend-provided directory", async () => {
-  setup();
-  handlers.set("list_projects", () => [makeProject({ skillIds: ["demo"] })]);
-  renderWithProviders(<ProjectsPage />);
-  const button = await screen.findByRole("button", {
-    name: "为 DeepSeek Harness 启用「webapp」",
-  });
-  fireEvent.focus(button);
-  expect(await screen.findByRole("tooltip")).toHaveTextContent(
-    "写到 .dsh/skills",
-  );
-  fireEvent.click(button);
-  await waitFor(() =>
-    expect(
-      calls.find((call) => call.command === "set_project_agent")?.args,
-    ).toEqual({ projectId: "p1", agentId: harness.id, enabled: true }),
-  );
 });
 
 it("allows Harness Skill management in settings without exposing it as an MCP client", async () => {

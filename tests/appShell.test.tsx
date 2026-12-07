@@ -265,7 +265,7 @@ it("guards project drafts when leaving through the sidebar and search", async ()
   expect(await screen.findByRole("dialog")).toHaveTextContent("放弃未保存");
   fireEvent.click(screen.getByRole("button", { name: "放弃修改并离开" }));
   expect(screen.queryByRole("checkbox", { name: "Alpha" })).toBeNull();
-  expect(calls.filter((c) => c.command === "update_project")).toHaveLength(0);
+  expect(calls.filter((c) => c.command === "save_project")).toHaveLength(0);
 });
 
 it("uses the header resource toggle to scope the Groups and project pages", async () => {

@@ -97,13 +97,15 @@ fn migration_updates_global_and_project_metadata_without_resetting_baseline() {
     let root = env.path().join("project");
     fs::create_dir(&root).unwrap();
     let mut project = ProjectBinding::new("p".into(), "project".into(), root.clone());
-    project.agent_ids.push("claude-code".into());
     project.skill_ids.push(id.clone());
     cfg.projects.push(project);
     let mut group = Group::new("g".into(), "group".into());
     group.skill_ids.push(id.clone());
     cfg.groups.push(group);
-    assert!(studio.apply_project(&mut cfg, "p").unwrap().is_all_ok());
+    assert!(studio
+        .set_project_enabled(&mut cfg, "p", true)
+        .unwrap()
+        .is_all_ok());
     let dest = env.codex_skills().join("demo");
     let project_dest = root.join(".claude/skills/demo");
     let baseline = scanner::read_copy_sidecar(&dest).unwrap().source_hash;
@@ -132,7 +134,7 @@ fn migration_updates_global_and_project_metadata_without_resetting_baseline() {
         .unwrap()
         .is_all_ok());
     assert!(studio
-        .unapply_project(&mut cfg, "p", &[adopted.id], false)
+        .set_project_enabled(&mut cfg, "p", false)
         .unwrap()
         .is_all_ok());
 }

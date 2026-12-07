@@ -560,36 +560,20 @@ it("MCP 分组：同一套筛选，「全部」视角右侧是在用的分组数
   expect(screen.queryByText(/^共 \d+ 个分组$/)).toBeNull();
 });
 
-it("Skill 项目：与分组同一套「按 Agent 查看」，右侧不再重复「项目 N 个」", async () => {
-  handlers.set("list_agents", () => [claudeAgent, codexAgent]);
+it("Skill 项目：共享状态只按项目计数，不显示 Agent 筛选", async () => {
   handlers.set("list_projects", () => [
     makeProject({
       id: "web",
       name: "webapp",
-      agentIds: ["claude-code"],
-      deployments: [
-        { agentId: "claude-code", skillIds: [], stale: false, issue: null },
-      ],
+      deployment: { skillIds: [], stale: false },
     }),
     makeProject({ id: "note", name: "note", root: "/work/note" }),
   ]);
   renderWithProviders(<ProjectsPage />);
-  await checkFilter({
-    group: "按 Agent 查看",
-    total: 2,
-    option: "Claude Code 1",
-    // 单个 Agent 视角：卡片不过滤，只剩这个 Agent 的启停
-    narrowed: () => {
-      expect(screen.getByText("note")).toBeVisible();
-      expect(screen.queryByRole("button", { name: /为 Codex/ })).toBeNull();
-    },
-    restored: () =>
-      expect(
-        screen.getAllByRole("button", { name: /为 Codex/ }).length,
-      ).toBeGreaterThan(0),
-  });
-  expect(screen.queryByText(/^项目 \d+ 个$/)).toBeNull();
-  expectStats("按 Agent 查看", ["已备份 0", "未托管 0", "已启用 1"]);
+  expect(await screen.findByText("项目 2")).toBeVisible();
+  expect(screen.getByText("已启用 1")).toBeVisible();
+  expect(screen.getByText("未托管 0")).toBeVisible();
+  expect(screen.queryByRole("group", { name: "按 Agent 查看" })).toBeNull();
 });
 
 it("MCP 项目：与分组同一套「按 Agent 查看」，右侧不再重复「项目 N 个」", async () => {

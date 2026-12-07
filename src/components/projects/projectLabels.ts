@@ -16,6 +16,8 @@ export const PROJECT_CARD_LABELS = (what: string): CardLabels => ({
   empty: `项目还没有选择 ${what}`,
   changed: "成员或 Hub 里的源在写入后有变化，还没写入：",
 });
+export const PROJECT_HELPER_UPDATE = "请更新远程助手后管理项目共享 Skill";
+
 export const PROJECT_REMOVAL = {
   verb: "移除",
   title: "移除项目",

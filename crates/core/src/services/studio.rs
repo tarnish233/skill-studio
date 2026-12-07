@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::{Error, Result};
 use crate::models::agent::{AgentInfo, AGENTS};
 use crate::models::config::{AppConfig, Registration, SkillProvenance};
+use crate::models::project::scan_roots as project_scan_roots;
 use crate::models::skill::{
     skill_id_for, LinkMode, LinkReport, LinkResult, LinkStatus, Skill, SkillOrigin,
 };
@@ -199,11 +200,7 @@ impl Studio {
             .flat_map(|a| a.resolved_global_roots(&config.settings.agent_dir_overrides))
             .collect();
         for project in &config.projects {
-            for agent in AGENTS {
-                if let Some(root) = agent.project_root(&project.root) {
-                    roots.push(root);
-                }
-            }
+            roots.extend(project_scan_roots(&project.root).map(|root| root.path));
         }
         for regs in config.registrations.values() {
             for reg in regs.values() {
@@ -985,7 +982,7 @@ impl Studio {
                 }
             }
         }
-        let mut report = self.remove_deployments(config, plan, force, None)?;
+        let mut report = self.remove_deployments(config, plan, force)?;
         for refused in group_owned {
             report.push_err(refused);
         }
@@ -998,7 +995,6 @@ impl Studio {
         config: &mut AppConfig,
         plan: Vec<(Skill, String, PathBuf)>,
         force: bool,
-        project: Option<&str>,
     ) -> Result<LinkReport> {
         use super::transaction::Transaction;
         let mut next = config.clone();
@@ -1029,11 +1025,7 @@ impl Studio {
                 if status != LinkStatus::NotLinked && removed.insert(dest.clone()) {
                     tx.reserve(&dest)?;
                 }
-                if let Some(id) = project {
-                    if let Some(p) = next.projects.iter_mut().find(|p| p.id == id) {
-                        p.managed_entries.retain(|e| e.target_path != dest);
-                    }
-                } else if next
+                if next
                     .registration(&skill.id, &agent)
                     .is_some_and(|r| r.target_path == dest)
                 {
@@ -1053,56 +1045,6 @@ impl Studio {
         tx.commit()?;
         *config = next;
         Ok(report)
-    }
-
-    /// 应用项目绑定：把项目里的 skill（含所绑分组）写进该项目各 agent 的目录。
-    ///
-    /// 项目级默认 Copy —— symlink 进 git 只是个指向本机绝对路径的死链。
-    pub fn apply_project(&self, config: &mut AppConfig, project_id: &str) -> Result<LinkReport> {
-        self.write_project(config, project_id, None)
-    }
-
-    /// 从项目里移除某些 skill 的注册
-    pub fn unapply_project(
-        &self,
-        config: &mut AppConfig,
-        project_id: &str,
-        skill_ids: &[String],
-        force: bool,
-    ) -> Result<LinkReport> {
-        let project = config
-            .project(project_id)
-            .ok_or_else(|| Error::NotFound(format!("项目 {project_id}")))?
-            .clone();
-        if project
-            .agent_ids
-            .iter()
-            .any(|id| config.settings.disabled_agents.contains(id))
-        {
-            return Err(Error::invalid("项目包含已退出管理的 Agent"));
-        }
-        let skills = self.resolve_skills(config, skill_ids)?;
-        let mut plan = Vec::new();
-
-        for agent_id in &project.agent_ids {
-            let agent = crate::models::agent::require_agent(agent_id)?;
-            let Some(root) = agent.project_root(&project.root) else {
-                continue;
-            };
-            for family in &skills {
-                let mut skill = super::variants::deployment_source(config, family, agent_id)?;
-                let dest = root.join(&skill.name);
-                if let Some(entry) = project
-                    .managed_entries
-                    .iter()
-                    .find(|e| e.skill_id == skill.id && e.target_path == dest)
-                {
-                    skill.source_path = entry.source_path.clone();
-                }
-                plan.push((skill, agent_id.clone(), dest));
-            }
-        }
-        self.remove_deployments(config, plan, force, Some(project_id))
     }
 
     /// 通过 agent 原生配置启停某个 skill（不动文件）
@@ -1380,11 +1322,8 @@ impl Studio {
                 )));
             }
             // Include all supported roots, including deployments whose selection was later changed.
-            for agent in AGENTS {
-                if let Some(root) = agent.project_root(&project.root) {
-                    candidates.push(root.join(&skill.name));
-                }
-            }
+            candidates
+                .extend(project_scan_roots(&project.root).map(|root| root.path.join(&skill.name)));
         }
         if let Some(record) = &saved {
             candidates.extend(record.entry_paths.clone());

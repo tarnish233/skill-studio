@@ -22,10 +22,27 @@ pub fn attention(data: &Data, mcp: Option<&Mcp>) -> Attention {
         issues: Vec::new(),
         pending: Vec::new(),
     };
+    for project in &data.config.projects {
+        let Some(state) = view::project_state(data, project) else {
+            continue;
+        };
+        let name = &project.name;
+        if let Some(issue) = state.issue {
+            out.issues.push(format!("项目「{name}」：{issue}"));
+            out.json
+                .push(json!({"kind":"issue", "target":"project", "name":name, "detail":issue}));
+        }
+        if !state.pending.is_empty() {
+            let detail = state.pending.join("、");
+            let fix = format!("skill-studio projects apply {}", arg(name));
+            out.pending
+                .push(format!("项目「{name}」：{detail} → {fix}"));
+            out.json.push(json!({"kind":"pending", "target":"project", "name":name, "detail":detail, "fix":fix}));
+        }
+    }
     let mut push = |target: &str, name: &str, apply: String, states: Vec<view::AgentState>| {
         let label = match target {
             "group" => "分组",
-            "project" => "项目",
             "mcpGroup" => "MCP 分组",
             _ => "项目的 MCP",
         };
@@ -54,15 +71,6 @@ pub fn attention(data: &Data, mcp: Option<&Mcp>) -> Attention {
     for group in data.groups() {
         let apply = format!("skill-studio groups apply {}", arg(&group.name));
         push("group", &group.name, apply, view::group_states(data, group));
-    }
-    for project in &data.config.projects {
-        let apply = format!("skill-studio projects apply {}", arg(&project.name));
-        push(
-            "project",
-            &project.name,
-            apply,
-            view::project_states(data, project),
-        );
     }
     let Some(mcp) = mcp else {
         return out;
@@ -269,22 +277,17 @@ pub fn status(ctx: &Ctx) -> Result<Report, CliError> {
     }
     let mut project_json = Vec::new();
     for project in &data.config.projects {
-        let enabled = view::project_agents(project);
         let members = view::project_members(&data.config, project).len();
         let _ = writeln!(
             text,
             "  {} · {} · {members} 个 skill · {}",
             project.name,
             home(&project.root),
-            if enabled.is_empty() {
-                "未启用".to_string()
-            } else {
-                format!("已启用：{}", agent_names(&enabled))
-            }
+            view::project_status(project)
         );
         project_json.push(json!({
             "id": project.id, "name": project.name, "root": project.root,
-            "members": members, "enabled": enabled,
+            "members": members, "enabled": project.is_enabled(),
         }));
     }
 

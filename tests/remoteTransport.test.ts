@@ -14,7 +14,6 @@ describe("remote target routing", () => {
     for (const method of [
       "list_projects",
       "create_project",
-      "apply_project",
       "scan_skills",
       "list_groups",
       "list_backups",
@@ -26,7 +25,7 @@ describe("remote target routing", () => {
       "register_skills",
       "set_agent_group",
       "reapply_agent_groups",
-      "set_project_agent",
+      "set_project_enabled",
       "reapply_project",
       "save_project",
     ]) {

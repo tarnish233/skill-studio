@@ -74,7 +74,7 @@ pub enum Command {
     /// 分组：一组 skill，可为每个 Agent 单独启用，多个分组可以叠加
     #[command(subcommand, arg_required_else_help = true)]
     Groups(GroupsCommand),
-    /// 项目：把 skill 和分组写进项目目录，按 Agent 启用
+    /// 项目：在项目目录统一启用共享 Skill
     #[command(subcommand, arg_required_else_help = true)]
     Projects(ProjectsCommand),
     /// MCP：Hub 里的 MCP、MCP 分组与项目里的 MCP
@@ -273,7 +273,7 @@ pub enum ProjectsCommand {
     /// 项目已有 skill：列出、单项启停、收录与删除
     #[command(subcommand, arg_required_else_help = true)]
     Skills(ProjectSkillsCommand),
-    /// 修改项目写入方式，并应用到已启用的 Agent
+    /// 修改项目写入方式；若已启用共享则同步写入
     Set {
         #[arg(value_name = "项目")]
         project: String,
@@ -287,7 +287,7 @@ pub enum ProjectsCommand {
     },
     /// 列出项目
     List,
-    /// 查看一个项目：成员、在哪些 Agent 上启用、需要检查的问题
+    /// 查看项目成员、共享状态及需要检查的问题
     Show {
         /// 项目名称、ID 或目录（「.」表示当前目录所在的项目）
         #[arg(value_name = "项目")]
@@ -302,7 +302,7 @@ pub enum ProjectsCommand {
         #[arg(long, value_name = "名称")]
         name: Option<String>,
     },
-    /// 加入成员，并写入项目已启用的 Agent
+    /// 加入成员；若已启用共享则同步写入
     Add {
         /// 项目名称、ID 或目录（「.」表示当前目录所在的项目）
         #[arg(value_name = "项目")]
@@ -314,7 +314,7 @@ pub enum ProjectsCommand {
         #[arg(long, short = 'g', value_delimiter = ',', value_name = "分组")]
         groups: Vec<String>,
     },
-    /// 移出成员，并写入项目已启用的 Agent
+    /// 移出成员；若已启用共享则同步写入
     Remove {
         /// 项目名称、ID 或目录（「.」表示当前目录所在的项目）
         #[arg(value_name = "项目")]
@@ -326,37 +326,19 @@ pub enum ProjectsCommand {
         #[arg(long, short = 'g', value_delimiter = ',', value_name = "分组")]
         groups: Vec<String>,
     },
-    /// 为 Agent 启用项目：把成员写进项目里这个 Agent 的 skill 目录
+    /// 启用共享：写入 .agents/skills 与 Claude Code 的兼容目录
     Enable {
         /// 项目名称、ID 或目录（「.」表示当前目录所在的项目）
         #[arg(value_name = "项目")]
         project: String,
-        /// Agent，可重复或用逗号分隔
-        #[arg(
-            long = "agent",
-            short = 'a',
-            required = true,
-            value_delimiter = ',',
-            value_name = "Agent"
-        )]
-        agents: Vec<String>,
     },
-    /// 为 Agent 停用项目：撤回写进项目目录的 skill
+    /// 停用项目 Skill：只撤下 Studio 部署且未修改的文件
     Disable {
         /// 项目名称、ID 或目录（「.」表示当前目录所在的项目）
         #[arg(value_name = "项目")]
         project: String,
-        /// Agent，可重复或用逗号分隔
-        #[arg(
-            long = "agent",
-            short = 'a',
-            required = true,
-            value_delimiter = ',',
-            value_name = "Agent"
-        )]
-        agents: Vec<String>,
     },
-    /// 应用修改：按最新成员重新写入项目已启用的 Agent
+    /// 应用修改：按最新成员重新写入共享 Skill
     Apply {
         /// 项目名称、ID 或目录（「.」表示当前目录所在的项目）
         #[arg(value_name = "项目")]

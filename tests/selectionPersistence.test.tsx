@@ -113,16 +113,8 @@ it("counts uncollected project skills and refreshes collection and confirmed del
   expect(updates()).toHaveLength(0);
 });
 
-it("keeps selections local and saves once, writing the Agents already enabled", async () => {
-  const deployed = (agentId: string) => ({
-    agentId,
-    skillIds: [],
-    stale: false,
-    issue: null,
-  });
-  let project = makeProject({
-    deployments: [deployed("claude-code"), deployed("codex")],
-  });
+it("keeps selections local and saves once for a shared project", async () => {
+  let project = makeProject({ deployment: { skillIds: [], stale: false } });
   handlers.set("list_projects", () => [project]);
   handlers.set("list_agents", () => [claudeAgent, codexAgent]);
   handlers.set("list_groups", () => [
@@ -164,7 +156,7 @@ it("keeps selections local and saves once, writing the Agents already enabled", 
 });
 
 it("preserves the draft after a failed save, blocks apply, and retries the latest selection", async () => {
-  let project = makeProject({ agentIds: ["codex"] });
+  let project = makeProject();
   handlers.set("list_projects", () => [project]);
   handlers.set("scan_skills", () => [
     makeSkill({ id: "a", name: "Alpha" }),
@@ -200,7 +192,7 @@ it("preserves the draft after a failed save, blocks apply, and retries the lates
 });
 
 it("confirms unsaved navigation, supports cancel and discard without saving", async () => {
-  handlers.set("list_projects", () => [makeProject({ agentIds: ["codex"] })]);
+  handlers.set("list_projects", () => [makeProject()]);
   handlers.set("scan_skills", () => [makeSkill({ id: "a", name: "Alpha" })]);
   renderWithProviders(<ProjectsPage />);
   fireEvent.click(await screen.findByText("webapp"));
@@ -226,7 +218,7 @@ it("confirms unsaved navigation, supports cancel and discard without saving", as
 });
 
 it("does not prompt after successful write", async () => {
-  let project = makeProject({ agentIds: ["codex"] });
+  let project = makeProject();
   handlers.set("list_projects", () => [project]);
   handlers.set("scan_skills", () => [makeSkill({ id: "a", name: "Alpha" })]);
   handlers.set("save_project", (args) => {

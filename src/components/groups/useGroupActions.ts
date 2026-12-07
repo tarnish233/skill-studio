@@ -18,7 +18,7 @@ export function useGroupRunner(refresh: () => Promise<unknown>) {
   async function run<T>(
     action: () => Promise<T>,
     options: {
-      success?: string;
+      success?: string | ((result: T) => string);
       /** 按结果补一句需要用户留意的话（如原样留下的副本）；有就改用警告提示 */
       notice?: (result: T) => string | undefined;
       onStart?: () => void;
@@ -49,11 +49,15 @@ export function useGroupRunner(refresh: () => Promise<unknown>) {
       options.onDone?.();
       // 动作已经成功：提醒只决定用哪种提示，不会把成功改成失败
       const notice = options.notice?.(result as T);
+      const success =
+        typeof options.success === "function"
+          ? options.success(result as T)
+          : options.success;
       if (notice)
-        toast.warning(`${options.success ?? "已完成"}。${notice}。`, {
+        toast.warning(`${success ?? "已完成"}。${notice}。`, {
           duration: 8000,
         });
-      else if (options.success) toast.success(options.success);
+      else if (success) toast.success(success);
     } else if (options.onError) options.onError(failure);
     else toast.error(failure);
     return failure === null;

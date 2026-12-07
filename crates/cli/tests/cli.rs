@@ -390,7 +390,7 @@ fn duplicate_project_names_require_a_path_or_id_before_writing() {
 
 #[test]
 #[serial]
-fn projects_save_members_and_write_only_the_agents_enabled() {
+fn projects_save_members_and_deploy_one_shared_selection() {
     let home = Home::new();
     home.hub("alpha");
     home.hub("beta");
@@ -409,9 +409,23 @@ fn projects_save_members_and_write_only_the_agents_enabled() {
     assert_eq!(saved["written"], serde_json::json!([]));
     assert!(saved["message"].as_str().unwrap().contains("只保存了成员"));
     assert!(!root.join(".claude/skills/alpha").exists());
+    let unapplied = home.json(&["projects", "apply", "app"]).json();
+    assert_eq!(unapplied["changed"], false);
+    assert!(!root.join(".agents").exists());
 
-    home.ok(&["projects", "enable", "app", "-a", "claude-code"]);
+    let targeted = home.run(&["projects", "enable", "app", "--agent", "codex"]);
+    assert_eq!(targeted.code, 2);
+    assert!(!root.join(".agents").exists());
+    let enabled = home.json(&["projects", "enable", "app"]).json();
+    assert_eq!(enabled["changed"], true);
+    assert_eq!(enabled["enabled"], true);
+    assert_eq!(
+        enabled["written"],
+        serde_json::json!([".agents/skills", ".claude/skills"])
+    );
     assert!(root.join(".claude/skills/alpha/SKILL.md").is_file());
+    assert!(root.join(".agents/skills/alpha/SKILL.md").is_file());
+    assert!(!root.join(".codex").exists());
     assert!(
         root.join(".claude/skills/beta/SKILL.md").is_file(),
         "绑定分组的成员一起写入"
@@ -423,16 +437,18 @@ fn projects_save_members_and_write_only_the_agents_enabled() {
     let shown = home.json(&["projects", "show", "."]);
     std::env::set_current_dir(previous).unwrap();
     assert_eq!(shown.json()["name"], "app");
-    assert_eq!(shown.json()["enabled"], serde_json::json!(["claude-code"]));
+    assert_eq!(shown.json()["enabled"], true);
 
-    // 移出成员即写入已启用的 Agent
+    // 移出成员即更新项目共享部署
     home.ok(&["projects", "remove", "app", "--groups", "笔记"]);
     assert!(!root.join(".claude/skills/beta").exists());
+    assert!(!root.join(".agents/skills/beta").exists());
 
     let busy = home.run(&["projects", "delete", "app", "--yes"]);
     assert_eq!(busy.code, 1);
-    home.ok(&["projects", "disable", "app", "-a", "claude"]);
+    home.ok(&["projects", "disable", "app"]);
     assert!(!root.join(".claude/skills/alpha").exists());
+    assert!(!root.join(".agents/skills/alpha").exists());
     assert_eq!(home.run(&["projects", "delete", "app"]).code, 5);
     home.ok(&["projects", "delete", "app", "-y"]);
     assert!(root.join("src").is_dir(), "项目目录里的文件不动");
@@ -753,13 +769,13 @@ fn retrying_a_project_enable_after_a_group_change_reports_pending_work() {
     let root_arg = root.to_string_lossy().into_owned();
     home.ok(&["projects", "create", &root_arg]);
     home.ok(&["projects", "add", "app", "--groups", "笔记"]);
-    home.ok(&["projects", "enable", "app", "-a", "claude-code"]);
+    home.ok(&["projects", "enable", "app"]);
     // 绑定的分组加了成员：项目部署落后，处于「有待应用修改」
     home.ok(&["groups", "add", "笔记", "beta"]);
     let listed = home.json(&["projects", "list"]).json();
     assert_eq!(listed[0]["pending"], true, "{listed}");
 
-    let retry = home.json(&["projects", "enable", "app", "-a", "claude-code"]);
+    let retry = home.json(&["projects", "enable", "app"]);
     assert_eq!(retry.code, 0, "{}", retry.err);
     let value = retry.json();
     assert_eq!(value["changed"], false);

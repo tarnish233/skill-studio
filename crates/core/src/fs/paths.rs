@@ -141,6 +141,22 @@ fn canonical_entry(path: &Path) -> Option<PathBuf> {
     Some(parent.canonicalize().ok()?.join(name))
 }
 
+/// Resolve a directory entry's parents, without following the entry itself.
+/// Missing parents retain their names below the nearest existing ancestor.
+pub(crate) fn physical_entry_path(path: &Path) -> PathBuf {
+    for ancestor in path.ancestors().skip(1) {
+        let dir = if ancestor.as_os_str().is_empty() {
+            Path::new(".")
+        } else {
+            ancestor
+        };
+        if let Ok(dir) = dir.canonicalize() {
+            return normalize_path_lexically(&dir.join(path.strip_prefix(ancestor).unwrap()));
+        }
+    }
+    normalize_path_lexically(path)
+}
+
 /// 尽可能完整解析的路径：整条能解析就整条解析，否则退回只解析父目录。
 ///
 /// 末段是活的 symlink 时，只有整条解析才能看出「一方其实在另一方内部」；末段悬空

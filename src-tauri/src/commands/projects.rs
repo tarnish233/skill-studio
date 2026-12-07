@@ -1,7 +1,6 @@
 use crate::state::AppState;
 use skill_studio_core::models::project::ProjectBinding;
-use skill_studio_core::models::skill::{LinkMode, LinkReport};
-use skill_studio_service::projects::ProjectView;
+use skill_studio_service::{projects::ProjectView, state::ProjectWriteResult};
 use std::path::PathBuf;
 use tauri::State;
 use tauri_plugin_dialog::DialogExt;
@@ -58,59 +57,10 @@ pub async fn create_project(
 }
 
 #[tauri::command(rename_all = "camelCase")]
-pub async fn update_project(
-    state: State<'_, AppState>,
-    project_id: String,
-    name: Option<String>,
-    agent_ids: Option<Vec<String>>,
-    skill_ids: Option<Vec<String>>,
-    group_ids: Option<Vec<String>>,
-    link_mode: Option<LinkMode>,
-) -> Result<ProjectBinding, String> {
-    let state = state.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        skill_studio_service::projects::update_project(
-            &state, project_id, name, agent_ids, skill_ids, group_ids, link_mode,
-        )
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
-
-#[tauri::command(rename_all = "camelCase")]
 pub async fn delete_project(state: State<'_, AppState>, project_id: String) -> Result<(), String> {
     let state = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         skill_studio_service::projects::delete_project(&state, project_id)
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
-
-#[tauri::command(rename_all = "camelCase")]
-pub async fn apply_project(
-    state: State<'_, AppState>,
-    project_id: String,
-    selection: Option<skill_studio_core::models::project::ProjectSelection>,
-) -> Result<LinkReport, String> {
-    let state = state.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        skill_studio_service::projects::apply_project(&state, project_id, selection)
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
-
-#[tauri::command(rename_all = "camelCase")]
-pub async fn unapply_project(
-    state: State<'_, AppState>,
-    project_id: String,
-    skill_ids: Vec<String>,
-    force: Option<bool>,
-) -> Result<LinkReport, String> {
-    let state = state.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        skill_studio_service::projects::unapply_project(&state, project_id, skill_ids, force)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -130,15 +80,14 @@ pub async fn write_project_gitignore(
 }
 
 #[tauri::command(rename_all = "camelCase")]
-pub async fn set_project_agent(
+pub async fn set_project_enabled(
     state: State<'_, AppState>,
     project_id: String,
-    agent_id: String,
     enabled: bool,
-) -> Result<LinkReport, String> {
+) -> Result<ProjectWriteResult, String> {
     let state = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        skill_studio_service::projects::set_project_agent(&state, project_id, agent_id, enabled)
+        skill_studio_service::projects::set_project_enabled(&state, project_id, enabled)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -148,7 +97,7 @@ pub async fn set_project_agent(
 pub async fn reapply_project(
     state: State<'_, AppState>,
     project_id: String,
-) -> Result<LinkReport, String> {
+) -> Result<ProjectWriteResult, String> {
     let state = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         skill_studio_service::projects::reapply_project(&state, project_id)
@@ -163,7 +112,7 @@ pub async fn save_project(
     project_id: String,
     members: skill_studio_service::state::ProjectMembers,
     expected: Option<skill_studio_service::state::ProjectMembers>,
-) -> Result<LinkReport, String> {
+) -> Result<ProjectWriteResult, String> {
     let state = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         skill_studio_service::projects::save_project(&state, project_id, members, expected)

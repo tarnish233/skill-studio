@@ -14,6 +14,11 @@ export interface ProjectMembers {
   linkMode: LinkMode;
 }
 
+export interface ProjectWriteResult extends LinkReport {
+  effect: "none" | "saved" | "deployed";
+  enabled: boolean;
+}
+
 export interface ProjectLocalSkill {
   tokens?: TokenEstimate;
   disabled: boolean;
@@ -51,27 +56,26 @@ export const projectsApi = {
   async localSkills(projectId: string): Promise<ProjectLocalSkill[]> {
     return await invoke("list_project_skills", { projectId });
   },
-  /** 为一个 Agent 启用或停用项目，成员用已保存的；后端按最新状态计算，不影响其他 Agent */
-  async setAgent(
+  /** 用已保存的成员启用或停用项目共享 Skill。 */
+  async setEnabled(
     projectId: string,
-    agentId: string,
     enabled: boolean,
-  ): Promise<LinkReport> {
-    return await invoke("set_project_agent", { projectId, agentId, enabled });
+  ): Promise<ProjectWriteResult> {
+    return await invoke("set_project_enabled", { projectId, enabled });
   },
-  /** 按已保存的成员重新写入项目已启用的全部 Agent（应用修改） */
-  async reapply(projectId: string): Promise<LinkReport> {
+  /** 按已保存的成员更新项目共享入口。 */
+  async reapply(projectId: string): Promise<ProjectWriteResult> {
     return await invoke("reapply_project", { projectId });
   },
   /**
-   * 保存成员并写入项目已启用的 Agent（由后端按当前部署确定），还没启用时只保存。
+   * 已启用共享时保存并写入；未启用时只保存。
    * `expected` 是打开详情时的成员：别处改过就拒绝保存，不覆盖
    */
   async save(
     projectId: string,
     members: ProjectMembers,
     expected: ProjectMembers | null,
-  ): Promise<LinkReport> {
+  ): Promise<ProjectWriteResult> {
     return await invoke("save_project", { projectId, members, expected });
   },
   async reorder(projectIds: string[]): Promise<ProjectBinding[]> {
@@ -85,50 +89,9 @@ export const projectsApi = {
     return await invoke("create_project", { name, root });
   },
 
-  async update(
-    projectId: string,
-    patch: {
-      name?: string;
-      agentIds?: string[];
-      skillIds?: string[];
-      groupIds?: string[];
-      linkMode?: LinkMode;
-    },
-  ): Promise<ProjectBinding> {
-    return await invoke("update_project", {
-      projectId,
-      name: patch.name ?? null,
-      agentIds: patch.agentIds ?? null,
-      skillIds: patch.skillIds ?? null,
-      groupIds: patch.groupIds ?? null,
-      linkMode: patch.linkMode ?? null,
-    });
-  },
-
   /** 只删绑定，不动已写进项目目录的文件（可能已提交进 git） */
   async remove(projectId: string): Promise<void> {
     await invoke("delete_project", { projectId });
-  },
-
-  async apply(
-    projectId: string,
-    selection?: Pick<
-      ProjectBinding,
-      "agentIds" | "skillIds" | "groupIds" | "linkMode"
-    >,
-  ): Promise<LinkReport> {
-    return await invoke("apply_project", {
-      projectId,
-      selection: selection ?? null,
-    });
-  },
-
-  async unapply(
-    projectId: string,
-    skillIds: string[],
-    force = false,
-  ): Promise<LinkReport> {
-    return await invoke("unapply_project", { projectId, skillIds, force });
   },
 
   async writeGitignore(projectId: string): Promise<boolean> {

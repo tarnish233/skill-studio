@@ -863,9 +863,14 @@ print(p, end='')
             json!({"name":"Fixture project","root":format!("{fixture}/project")}),
         );
         call(
-            "apply_project",
-            json!({"projectId":project["id"],"selection":{"agentIds":["claude-code"],"skillIds":[skill["id"]],"groupIds":[],"linkMode":"copy"}}),
+            "save_project",
+            json!({"projectId":project["id"],"members":{"skillIds":[skill["id"]],"groupIds":[],"linkMode":"copy"}}),
         );
+        let enabled = call(
+            "set_project_enabled",
+            json!({"projectId":project["id"],"enabled":true}),
+        );
+        assert_eq!(enabled["effect"], "deployed");
         assert_eq!(
             call("list_projects", json!({}))[0]["root"],
             format!("{fixture}/project")

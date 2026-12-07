@@ -97,7 +97,7 @@ fn custom_shared_original_is_migrated_with_backlink_and_restored_in_place() {
 
 #[test]
 #[serial]
-fn project_repository_subdirectory_is_rejected_before_configuration_or_files_change() {
+fn shared_deployment_uses_selected_subdirectory_without_redirecting_to_git_root() {
     let env = Env::new();
     let studio = env.studio();
     let mut config = studio.load_config().unwrap();
@@ -112,22 +112,19 @@ fn project_repository_subdirectory_is_rejected_before_configuration_or_files_cha
         "Subproject".into(),
         sub.clone(),
     ));
-    let before = serde_json::to_value(&config).unwrap();
-    let error = studio
+    studio
         .write_project(
             &mut config,
             "p",
             Some(ProjectSelection {
-                agent_ids: vec![DSH.into()],
                 skill_ids: vec![id],
                 group_ids: vec![],
                 link_mode: LinkMode::Copy,
             }),
         )
-        .unwrap_err();
-    assert!(error.to_string().contains("项目根"), "{error}");
-    assert_eq!(serde_json::to_value(&config).unwrap(), before);
-    assert!(!sub.join(".dsh").exists() && !repo.join(".dsh").exists());
+        .unwrap();
+    assert!(sub.join(".agents/skills/demo/SKILL.md").is_file());
+    assert!(!repo.join(".agents").exists());
 }
 
 #[test]
@@ -150,7 +147,6 @@ fn repository_root_change_does_not_prevent_withdrawing_owned_project_files() {
             &mut config,
             "p",
             Some(ProjectSelection {
-                agent_ids: vec![DSH.into()],
                 skill_ids: vec![id],
                 group_ids: vec![],
                 link_mode: LinkMode::Copy,
@@ -158,7 +154,7 @@ fn repository_root_change_does_not_prevent_withdrawing_owned_project_files() {
         )
         .unwrap();
     studio.set_project_enabled(&mut config, "p", false).unwrap();
-    assert!(!project.join(".dsh/skills/demo").exists());
+    assert!(!project.join(".agents/skills/demo").exists());
     studio.set_project_enabled(&mut config, "p", true).unwrap();
     fs::create_dir(env.path().join("repo/.git")).unwrap();
     studio
@@ -166,19 +162,18 @@ fn repository_root_change_does_not_prevent_withdrawing_owned_project_files() {
             &mut config,
             "p",
             Some(ProjectSelection {
-                agent_ids: vec![DSH.into()],
                 skill_ids: vec![],
                 group_ids: vec![],
                 link_mode: LinkMode::Copy,
             }),
         )
         .unwrap();
-    assert!(!project.join(".dsh/skills/demo").exists());
+    assert!(!project.join(".agents/skills/demo").exists());
 }
 
 #[test]
 #[serial]
-fn harness_frontmatter_is_checked_before_group_and_project_deployment() {
+fn harness_frontmatter_is_checked_for_agent_specific_group_deployment() {
     for frontmatter in [
         "name: demo",
         "name: Demo\ndescription: test",
@@ -205,28 +200,6 @@ fn harness_frontmatter_is_checked_before_group_and_project_deployment() {
         assert!(error.to_string().contains("DeepSeek Harness"), "{error}");
         assert_eq!(serde_json::to_value(&config).unwrap(), before);
         assert!(!env.path().join(".dsh").exists());
-        let project = env.path().join("project");
-        fs::create_dir(&project).unwrap();
-        config.projects.push(ProjectBinding::new(
-            "p".into(),
-            "Project".into(),
-            project.clone(),
-        ));
-        assert!(studio
-            .write_project(
-                &mut config,
-                "p",
-                Some(ProjectSelection {
-                    agent_ids: vec![DSH.into()],
-                    skill_ids: vec![id],
-                    group_ids: vec![],
-                    link_mode: LinkMode::Copy,
-                })
-            )
-            .unwrap_err()
-            .to_string()
-            .contains("DeepSeek Harness"));
-        assert!(!project.join(".dsh").exists());
         // Harness compatibility must not narrow the existing Agents' accepted format.
         studio
             .activate_agent_groups(&mut config, "opencode", &["g".into()])
@@ -408,7 +381,6 @@ fn emptied_group_withdraws_even_after_git_root_appears() {
         project.clone(),
     ));
     let selection = || ProjectSelection {
-        agent_ids: vec![DSH.into()],
         skill_ids: vec![],
         group_ids: vec!["g".into()],
         link_mode: LinkMode::Copy,
@@ -416,48 +388,11 @@ fn emptied_group_withdraws_even_after_git_root_appears() {
     studio
         .write_project(&mut config, "p", Some(selection()))
         .unwrap();
-    assert!(project.join(".dsh/skills/demo").exists());
+    assert!(project.join(".agents/skills/demo").exists());
     config.groups[0].skill_ids.clear();
     fs::create_dir(env.path().join("repo/.git")).unwrap();
     studio
         .write_project(&mut config, "p", Some(selection()))
         .unwrap();
-    assert!(!project.join(".dsh/skills/demo").exists());
-}
-
-#[test]
-#[serial]
-fn nonempty_group_project_rejects_git_subdirectory_atomically() {
-    let env = Env::new();
-    let studio = env.studio();
-    let mut config = studio.load_config().unwrap();
-    let repo = env.path().join("repo");
-    let project = repo.join("app");
-    fs::create_dir_all(&project).unwrap();
-    fs::create_dir(repo.join(".git")).unwrap();
-    env.write_simple_skill(&env.hub(), "demo");
-    let id = studio.scan_skills(&config).unwrap()[0].skill.id.clone();
-    studio
-        .save_group(&mut config, "g".into(), "Group", vec![id])
-        .unwrap();
-    config.projects.push(ProjectBinding::new(
-        "p".into(),
-        "App".into(),
-        project.clone(),
-    ));
-    let before = serde_json::to_value(&config).unwrap();
-    assert!(studio
-        .write_project(
-            &mut config,
-            "p",
-            Some(ProjectSelection {
-                agent_ids: vec![DSH.into()],
-                skill_ids: vec![],
-                group_ids: vec!["g".into()],
-                link_mode: LinkMode::Copy,
-            })
-        )
-        .is_err());
-    assert_eq!(serde_json::to_value(&config).unwrap(), before);
-    assert!(!project.join(".dsh").exists());
+    assert!(!project.join(".agents/skills/demo").exists());
 }

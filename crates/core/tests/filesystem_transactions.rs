@@ -137,7 +137,6 @@ fn read_only_project_copy_can_be_applied_and_withdrawn() {
         .projects
         .push(ProjectBinding::new("p".into(), "P".into(), root.clone()));
     let selection = ProjectSelection {
-        agent_ids: vec!["codex".into()],
         skill_ids: vec![skill_id_for(&source)],
         group_ids: vec![],
         link_mode: LinkMode::Copy,
@@ -146,8 +145,10 @@ fn read_only_project_copy_can_be_applied_and_withdrawn() {
         .write_project(&mut config, "p", Some(selection))
         .unwrap();
     assert_copy(&source, &root.join(".agents/skills/demo"));
+    assert_copy(&source, &root.join(".claude/skills/demo"));
     studio.set_project_enabled(&mut config, "p", false).unwrap();
     assert!(!root.join(".agents/skills/demo").exists());
+    assert!(!root.join(".claude/skills/demo").exists());
     assert!(!studio.store().pending_transactions());
     studio.load_config().unwrap();
 }

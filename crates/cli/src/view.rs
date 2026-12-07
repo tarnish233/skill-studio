@@ -7,7 +7,7 @@ use skill_studio_core::models::group::Group;
 use skill_studio_core::models::project::ProjectBinding;
 use skill_studio_core::models::same_members;
 use skill_studio_core::models::skill::LinkStatus;
-use skill_studio_core::services::project_write::project_deployments;
+use skill_studio_core::services::project_write::project_deployment;
 use skill_studio_core::services::studio::{AgentSkillState, SkillView};
 use skill_studio_service::state::AppState;
 
@@ -242,39 +242,50 @@ pub fn project_members(config: &AppConfig, project: &ProjectBinding) -> Vec<Stri
     ids
 }
 
-pub fn project_agents(project: &ProjectBinding) -> Vec<String> {
-    ordered(
-        project_deployments(project)
-            .into_iter()
-            .map(|d| d.agent_id)
-            .collect(),
-    )
+#[derive(serde::Serialize)]
+pub struct ProjectState {
+    pub pending: Vec<&'static str>,
+    pub issue: Option<String>,
 }
 
-pub fn project_states(data: &Data, project: &ProjectBinding) -> Vec<AgentState> {
+pub fn project_state(data: &Data, project: &ProjectBinding) -> Option<ProjectState> {
+    let deployment = project_deployment(project)?;
     let existing: Vec<String> = project_members(&data.config, project)
         .into_iter()
         .filter(|id| data.skill(id).is_some())
         .collect();
-    let mut states: Vec<_> = project_deployments(project)
-        .into_iter()
-        .map(|d| {
-            let mut pending = Vec::new();
-            if d.stale {
-                pending.push("Hub 里的源已更新，副本过期".to_string());
-            }
-            if !same_members(&d.skill_ids, &existing) {
-                pending.push("成员已变化".to_string());
-            }
-            AgentState {
-                agent: d.agent_id,
-                pending,
-                issues: d.issue.into_iter().collect(),
-            }
+    let mut pending = Vec::new();
+    if deployment.stale {
+        pending.push("Hub 里的源已更新，副本过期");
+    }
+    if !same_members(&deployment.skill_ids, &existing) {
+        pending.push("成员已变化");
+    }
+    Some(ProjectState {
+        pending,
+        issue: deployment.issue,
+    })
+}
+
+pub fn project_status(project: &ProjectBinding) -> &'static str {
+    if !project.is_enabled() {
+        "未启用"
+    } else {
+        "已启用共享"
+    }
+}
+
+pub fn project_pending_note(data: &Data, project: &ProjectBinding) -> String {
+    project_state(data, project)
+        .filter(|s| !s.pending.is_empty())
+        .map(|s| {
+            format!(
+                "；还有待应用修改（{}）→ skill-studio projects apply {}",
+                s.pending.join("、"),
+                crate::report::arg(&project.name)
+            )
         })
-        .collect();
-    states.sort_by_key(|s| AGENTS.iter().position(|a| a.id == s.agent));
-    states
+        .unwrap_or_default()
 }
 
 /// 成员里已经不在 Hub 的 skill，和已删除的分组

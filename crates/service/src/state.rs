@@ -6,8 +6,7 @@ use std::time::{Duration, SystemTime};
 
 use skill_studio_core::models::config::AppConfig;
 use skill_studio_core::models::group::UntouchedCopy;
-use skill_studio_core::models::project::ProjectSelection;
-use skill_studio_core::models::same_members;
+pub use skill_studio_core::models::project::ProjectSelection as ProjectMembers;
 use skill_studio_core::models::skill::LinkReport;
 use skill_studio_core::services::store::{ConfigLock, Store};
 use skill_studio_core::services::studio::Studio;
@@ -427,49 +426,45 @@ impl AppState {
         self.transactional(|studio, config| studio.register(config, ids, agents, mode, force))
     }
 
-    pub fn write_project(
-        &self,
-        id: &str,
-        selection: Option<ProjectSelection>,
-    ) -> Result<LinkReport> {
-        self.transactional(|studio, config| studio.write_project(config, id, selection))
-    }
-
-    /// 为一个 Agent 启用或停用项目，成员按配置里最新的。已经是目标状态时什么也不做。
-    /// 在写锁内按最新状态计算，不会撤掉别处（另一个窗口、命令行）刚为其他 Agent 做的启用
-    pub fn set_project_agent(&self, id: &str, agent_id: &str, enabled: bool) -> Result<LinkReport> {
+    /// 整项目启停共享 Skill，在写锁内读取最新成员和部署状态。
+    pub fn set_project_enabled(&self, id: &str, enabled: bool) -> Result<ProjectWriteResult> {
         self.transactional(|studio, config| {
-            let mut agents = deployed_agents(config, id)?;
-            if agents.iter().any(|a| a == agent_id) == enabled {
-                return Ok(LinkReport::default());
+            let project = config
+                .project(id)
+                .ok_or_else(|| Error::NotFound(format!("项目 {id}")))?;
+            if project.is_enabled() == enabled {
+                return Ok(ProjectWriteResult {
+                    enabled,
+                    ..Default::default()
+                });
             }
-            if enabled {
-                skill_studio_core::models::agent::require_agent(agent_id)?;
-                agents.push(agent_id.to_string());
-            } else {
-                agents.retain(|a| a != agent_id);
-            }
-            let selection = current_selection(config, id, agents)?;
-            studio.write_project(config, id, Some(selection))
+            let report = studio.set_project_enabled(config, id, enabled)?;
+            Ok(ProjectWriteResult::deployed(config, id, report))
         })
     }
 
-    /// 按配置里最新的成员，重新写入项目已启用的全部 Agent（应用修改）
-    pub fn reapply_project(&self, id: &str) -> Result<LinkReport> {
+    /// 使用最新成员更新已启用的共享 Skill。
+    pub fn reapply_project(&self, id: &str) -> Result<ProjectWriteResult> {
         self.transactional(|studio, config| {
-            let selection = current_selection(config, id, deployed_agents(config, id)?)?;
-            studio.write_project(config, id, Some(selection))
+            let project = config
+                .project(id)
+                .ok_or_else(|| Error::NotFound(format!("项目 {id}")))?;
+            if !project.is_enabled() {
+                return Ok(ProjectWriteResult::default());
+            }
+            let report = studio.write_project(config, id, None)?;
+            Ok(ProjectWriteResult::deployed(config, id, report))
         })
     }
 
-    /// 保存项目成员并写入已启用的 Agent；还没有启用任何 Agent 时只保存。`expected` 是打开
-    /// 详情时的成员，与配置里的不同说明别处刚改过，拒绝保存以免覆盖
+    /// 已启用共享时保存并写入；未启用时只保存。
+    /// `expected` 与当前成员不一致时拒绝覆盖。
     pub fn save_project(
         &self,
         id: &str,
         members: ProjectMembers,
         expected: Option<ProjectMembers>,
-    ) -> Result<LinkReport> {
+    ) -> Result<ProjectWriteResult> {
         self.transactional(|studio, config| {
             let project = config
                 .project(id)
@@ -480,13 +475,18 @@ impl AppState {
                     return Err(Error::Other(format!("项目{CHANGED_ELSEWHERE}")));
                 }
             }
-            let selection = ProjectSelection {
-                agent_ids: deployed_agents(config, id)?,
-                skill_ids: members.skill_ids,
-                group_ids: members.group_ids,
-                link_mode: members.link_mode,
-            };
-            studio.write_project(config, id, Some(selection))
+            if project.is_enabled() {
+                let report = studio.write_project(config, id, Some(members))?;
+                return Ok(ProjectWriteResult::deployed(config, id, report));
+            }
+            let mut next = config.clone();
+            members.store_in(next.project_mut(id).unwrap());
+            studio.save_config(&next)?;
+            *config = next;
+            Ok(ProjectWriteResult {
+                effect: ProjectWriteEffect::Saved,
+                ..Default::default()
+            })
         })
     }
 
@@ -718,50 +718,40 @@ fn read(shared: &RwLock<Shared>) -> RwLockReadGuard<'_, Shared> {
     })
 }
 
-/// 项目当前写入了哪些 Agent：以项目目录里实际的部署为准，与卡片上的图标一致
-fn deployed_agents(config: &AppConfig, id: &str) -> Result<Vec<String>> {
-    let project = config
-        .project(id)
-        .ok_or_else(|| Error::NotFound(format!("项目 {id}")))?;
-    Ok(
-        skill_studio_core::services::project_write::project_deployments(project)
-            .into_iter()
-            .map(|d| d.agent_id)
-            .collect(),
-    )
-}
-
-fn current_selection(
-    config: &AppConfig,
-    id: &str,
-    agent_ids: Vec<String>,
-) -> Result<ProjectSelection> {
-    let project = config
-        .project(id)
-        .ok_or_else(|| Error::NotFound(format!("项目 {id}")))?;
-    Ok(ProjectSelection {
-        agent_ids,
-        skill_ids: project.skill_ids.clone(),
-        group_ids: project.group_ids.clone(),
-        link_mode: project.link_mode,
-    })
-}
-
-/// 项目成员：单独选的 skill、绑定的分组与写入方式
-#[derive(Debug, Clone, serde::Deserialize)]
+/// What the operation did, based on the state held under the write lock.
+#[derive(Debug, Default, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct ProjectMembers {
-    pub skill_ids: Vec<String>,
-    pub group_ids: Vec<String>,
-    pub link_mode: skill_studio_core::models::skill::LinkMode,
+pub enum ProjectWriteEffect {
+    #[default]
+    None,
+    Saved,
+    Deployed,
 }
 
-impl ProjectMembers {
-    /// 顺序不算修改
-    fn matches(&self, project: &skill_studio_core::models::project::ProjectBinding) -> bool {
-        same_members(&self.skill_ids, &project.skill_ids)
-            && same_members(&self.group_ids, &project.group_ids)
-            && self.link_mode == project.link_mode
+#[derive(Debug, Default, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectWriteResult {
+    pub effect: ProjectWriteEffect,
+    pub enabled: bool,
+    #[serde(flatten)]
+    pub report: LinkReport,
+}
+
+impl ProjectWriteResult {
+    fn deployed(config: &AppConfig, id: &str, report: LinkReport) -> Self {
+        Self {
+            effect: ProjectWriteEffect::Deployed,
+            enabled: config.project(id).unwrap().is_enabled(),
+            report,
+        }
+    }
+
+    pub fn changed(&self) -> bool {
+        self.effect != ProjectWriteEffect::None
+    }
+
+    pub fn applied(&self) -> bool {
+        self.effect == ProjectWriteEffect::Deployed
     }
 }
 

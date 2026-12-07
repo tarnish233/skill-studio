@@ -218,7 +218,7 @@ fn adopt_release_and_deleted_skill_restore_preserve_originals_for_each_agent() {
 
 #[test]
 #[serial]
-fn multi_agent_project_deployments_use_separate_roots_and_keep_manual_skills() {
+fn project_deployments_use_shared_roots_and_keep_manual_native_skills() {
     let env = Env::new();
     let studio = env.studio();
     let mut c = studio.load_config().unwrap();
@@ -239,7 +239,6 @@ fn multi_agent_project_deployments_use_separate_roots_and_keep_manual_skills() {
             &mut c,
             "p",
             Some(ProjectSelection {
-                agent_ids: AGENTS.iter().map(|(id, _, _)| (*id).into()).collect(),
                 skill_ids: vec![id],
                 group_ids: vec![],
                 link_mode: LinkMode::Copy,
@@ -247,15 +246,18 @@ fn multi_agent_project_deployments_use_separate_roots_and_keep_manual_skills() {
         )
         .unwrap();
     assert!(report.failed.is_empty());
-    assert_eq!(c.projects[0].managed_entries.len(), AGENTS.len());
+    assert_eq!(c.projects[0].managed_entries.len(), 2);
     assert_eq!(
         scanner::scan_project(&root).unwrap().len(),
-        AGENTS.len() * 2
+        AGENTS.len() + 2
     );
-    for (_, _, relative) in AGENTS {
+    for relative in [".agents/skills", ".claude/skills"] {
         assert!(root.join(relative).join("demo/SKILL.md").is_file());
     }
     studio.set_project_enabled(&mut c, "p", false).unwrap();
+    for relative in [".agents/skills", ".claude/skills"] {
+        assert!(!root.join(relative).join("demo").exists());
+    }
     for (_, _, relative) in AGENTS {
         assert!(!root.join(relative).join("demo").exists());
         assert!(root.join(relative).join("manual/SKILL.md").is_file());

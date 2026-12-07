@@ -348,54 +348,51 @@ fn members(skill_ids: &[&str]) -> skill_studio_service::state::ProjectMembers {
         .unwrap()
 }
 
-/// 项目在各 Agent 上的部署：Agent → 写入的 skill
-fn deployments(state: &AppState, project: &str) -> HashMap<String, usize> {
+/// 项目级共享部署的状态。
+fn deployment(state: &AppState, project: &str) -> serde_json::Value {
     let list = dispatch(state, "list_projects", json!({})).unwrap();
-    let project = list
-        .as_array()
+    list.as_array()
         .unwrap()
         .iter()
         .find(|p| p["id"] == project)
-        .unwrap();
-    project["deployments"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|d| {
-            (
-                d["agentId"].as_str().unwrap().to_string(),
-                d["skillIds"].as_array().map(Vec::len).unwrap_or(0),
-            )
-        })
-        .collect()
+        .unwrap()["deployment"]
+        .clone()
 }
 
 #[test]
 #[serial]
-fn project_switches_and_saves_follow_what_other_processes_did() {
+fn shared_project_switch_and_save_use_latest_state_across_processes() {
     let env = Env::new();
     let (desktop, _, _, ids) = two_groups(&env);
     let root = env.home.path().join("work/app");
     std::fs::create_dir_all(&root).unwrap();
-    let project = projects::create_project(&desktop, "app".into(), root)
+    let project = projects::create_project(&desktop, "app".into(), root.clone())
         .unwrap()
         .id;
     let (one, two) = (ids["one"].as_str(), ids["two"].as_str());
-    projects::save_project(
+    let saved = projects::save_project(
         &desktop,
         project.clone(),
         members(&[one]),
         Some(members(&[])),
     )
     .unwrap();
-    assert!(
-        deployments(&desktop, &project).is_empty(),
-        "还没有启用 Agent 时只保存"
-    );
-    projects::set_project_agent(&desktop, project.clone(), "claude-code".into(), true).unwrap();
+    assert!(saved.changed() && !saved.applied() && !saved.enabled);
+    assert!(deployment(&desktop, &project).is_null());
+    assert!(!root.join(".agents").exists());
 
-    // 命令行加了成员、又为 Codex 启用
     let cli = env.process();
+    let enabled = projects::set_project_enabled(&cli, project.clone(), true).unwrap();
+    assert!(enabled.changed() && enabled.applied() && enabled.enabled);
+    // The desktop opened the project while it was disabled. Its destructive
+    // request must recheck the actual deployment under the service write lock.
+    let refused = projects::delete_project(&desktop, project.clone()).unwrap_err();
+    assert!(refused.contains("还有 Skill 部署"), "{refused}");
+    for directory in [".agents/skills", ".claude/skills"] {
+        assert!(root.join(directory).join("one/SKILL.md").is_file());
+    }
+    let already = projects::set_project_enabled(&desktop, project.clone(), true).unwrap();
+    assert!(!already.changed() && !already.applied() && already.enabled);
     projects::save_project(
         &cli,
         project.clone(),
@@ -403,11 +400,11 @@ fn project_switches_and_saves_follow_what_other_processes_did() {
         Some(members(&[one])),
     )
     .unwrap();
-    projects::set_project_agent(&cli, project.clone(), "codex".into(), true).unwrap();
-    let both: HashMap<String, usize> = [("claude-code".into(), 2), ("codex".into(), 2)].into();
-    assert_eq!(deployments(&cli, &project), both);
+    assert_eq!(deployment(&cli, &project)["skillIds"], json!([one, two]));
+    for root_name in [".agents", ".claude"] {
+        assert!(root.join(root_name).join("skills/two/SKILL.md").is_file());
+    }
 
-    // 桌面拿着打开时的成员保存：别处改过，不覆盖
     let error = projects::save_project(
         &desktop,
         project.clone(),
@@ -416,9 +413,6 @@ fn project_switches_and_saves_follow_what_other_processes_did() {
     )
     .unwrap_err();
     assert!(error.contains("已被别处修改"), "{error}");
-    assert_eq!(deployments(&desktop, &project), both);
-
-    // 按最新成员保存：写入两边已启用的 Agent，不撤掉命令行启用的 Codex
     projects::save_project(
         &desktop,
         project.clone(),
@@ -426,16 +420,20 @@ fn project_switches_and_saves_follow_what_other_processes_did() {
         Some(members(&[two, one])),
     )
     .unwrap();
-    let after: HashMap<String, usize> = [("claude-code".into(), 1), ("codex".into(), 1)].into();
-    assert_eq!(deployments(&desktop, &project), after);
+    assert_eq!(deployment(&desktop, &project)["skillIds"], json!([two]));
 
-    // 停用一个 Agent 不影响另一个；重复停用什么也不做
-    projects::set_project_agent(&desktop, project.clone(), "claude-code".into(), false).unwrap();
-    projects::set_project_agent(&cli, project.clone(), "claude-code".into(), false).unwrap();
-    let codex: HashMap<String, usize> = [("codex".into(), 1)].into();
-    assert_eq!(deployments(&cli, &project), codex);
-    projects::reapply_project(&desktop, project.clone()).unwrap();
-    assert_eq!(deployments(&desktop, &project), codex);
+    let disabled = projects::set_project_enabled(&cli, project.clone(), false).unwrap();
+    assert!(disabled.changed() && disabled.applied() && !disabled.enabled);
+    let no_apply = projects::reapply_project(&desktop, project.clone()).unwrap();
+    assert!(!no_apply.changed() && !no_apply.applied() && !no_apply.enabled);
+    let already = projects::set_project_enabled(&desktop, project.clone(), false).unwrap();
+    assert!(!already.changed() && !already.applied() && !already.enabled);
+    assert!(deployment(&desktop, &project).is_null());
+    for root_name in [".agents", ".claude"] {
+        assert!(!root.join(root_name).join("skills/two").exists());
+    }
+    projects::delete_project(&desktop, project.clone()).unwrap();
+    assert!(desktop.config().project(&project).is_none());
 }
 
 // ───────────── 只读：不恢复、不校正、不写任何文件 ─────────────
@@ -501,7 +499,7 @@ fn a_read_only_state_reads_everything_without_writing_a_byte() {
         .unwrap()
         .id;
     projects::save_project(&desktop, project.clone(), members(&[&ids["two"]]), None).unwrap();
-    projects::set_project_agent(&desktop, project.clone(), "claude-code".into(), true).unwrap();
+    projects::set_project_enabled(&desktop, project.clone(), true).unwrap();
     drop(desktop);
 
     let before = tree(env.home.path());
@@ -541,32 +539,6 @@ fn a_read_only_state_reads_everything_without_writing_a_byte() {
     assert!(failures.is_empty(), "只读时读取失败：{failures:?}");
     assert!(refused.contains("只读"), "{refused}");
     assert_eq!(tree(env.home.path()), before, "只读时写了文件");
-}
-
-#[test]
-#[serial]
-fn an_agent_chosen_long_ago_but_never_written_is_not_written_along() {
-    let env = Env::new();
-    let (desktop, _, _, ids) = two_groups(&env);
-    let root = env.home.path().join("work/note");
-    std::fs::create_dir_all(&root).unwrap();
-    let project = projects::create_project(&desktop, "note".into(), root)
-        .unwrap()
-        .id;
-    // 旧版本留下的数据：给 Codex 选了成员，但没有写入
-    projects::update_project(
-        &desktop,
-        project.clone(),
-        None,
-        Some(vec!["codex".into()]),
-        Some(vec![ids["one"].clone()]),
-        None,
-        None,
-    )
-    .unwrap();
-    projects::set_project_agent(&desktop, project.clone(), "claude-code".into(), true).unwrap();
-    let claude: HashMap<String, usize> = [("claude-code".into(), 1)].into();
-    assert_eq!(deployments(&desktop, &project), claude);
 }
 
 #[test]

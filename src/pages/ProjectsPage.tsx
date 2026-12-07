@@ -4,7 +4,14 @@ import { getTarget } from "@/lib/api/transport";
 import { usePageReset } from "@/components/common/PageReset";
 import { DetailConflictNotice } from "@/components/common/DetailConflictNotice";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { FolderOpen, PackagePlus, Play, Square, Trash2 } from "lucide-react";
+import {
+  FolderOpen,
+  PackagePlus,
+  Play,
+  RefreshCw,
+  Square,
+  Trash2,
+} from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -15,17 +22,11 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { AgentIcon } from "@/components/common/AgentIcon";
 import { ConfirmDialog } from "@/components/common/ConfirmDialog";
 import {
   DetailTransition,
   useDetailAppear,
 } from "@/components/common/DetailTransition";
-import { GroupAgentToggles } from "@/components/common/GroupAgentToggles";
-import {
-  GroupAgentFilter,
-  useGroupAgentView,
-} from "@/components/common/GroupAgentView";
 import { ListItemRow, RowActions } from "@/components/common/ListItemRow";
 import {
   NavigationGuard,
@@ -36,14 +37,14 @@ import { PageTools } from "@/components/common/PageTools";
 import { SkillBackups } from "@/components/common/SkillBackups";
 import { useSkillPreview } from "@/components/common/SkillPreview";
 import { SOURCE_LABELS, SourceMark } from "@/components/common/SourceMark";
-import { SummaryStat } from "@/components/common/SummaryBar";
+import {
+  SummaryBar,
+  SummaryEnd,
+  SummaryStat,
+} from "@/components/common/SummaryBar";
 import { GroupBoard } from "@/components/groups/GroupBoard";
 import { GroupCard } from "@/components/groups/GroupCard";
-import {
-  groupCardState,
-  type AgentGroupStatus,
-  type GroupCardState,
-} from "@/components/groups/groupCardState";
+import type { GroupCardState } from "@/components/groups/groupCardState";
 import { untouchedSkillNote } from "@/components/groups/untouched";
 import {
   useGroupReorder,
@@ -52,7 +53,7 @@ import {
 import { MemberChecklist } from "@/components/projects/MemberChecklist";
 import {
   PROJECT_BOARD_LABELS,
-  PROJECT_CARD_LABELS,
+  PROJECT_HELPER_UPDATE,
   PROJECT_REMOVAL,
 } from "@/components/projects/projectLabels";
 import { ProjectCreateDialog } from "@/components/projects/ProjectCreateDialog";
@@ -66,7 +67,6 @@ import {
   useSkills,
   useWriteProjectGitignore,
 } from "@/hooks/useData";
-import { agentDetection, projectSkillDirectory } from "@/lib/agents";
 import { projectsApi, systemApi } from "@/lib/api";
 import {
   managementApi,
@@ -88,11 +88,8 @@ import type { LinkMode, LinkReport, ProjectBinding } from "@/types";
 
 /** 启停后的提示：skill 要在 Agent 里重新加载或新开会话才生效 */
 const RELOAD = "请在 Agent 中重新加载 skill 或新开会话";
-/** 项目里这些目录不止一个 Agent 读：卡片提示里说明，按 Agent 启用做不到完全隔离 */
-const SHARED_DIRS: Record<string, string> = {
-  ".agents/skills": "共享目录，Pi、OpenCode、Grok Build 也会读取",
-  ".claude/skills": "OpenCode、Grok Build 也会读取（Claude 兼容）",
-};
+const SHARED_LAYOUT =
+  "写入 .agents/skills（共享）与 .claude/skills（Claude Code 兼容）";
 const LINK_MODES: Record<LinkMode, string> = {
   copy: "复制",
   symlink: "软链",
@@ -106,11 +103,7 @@ export function ProjectsPage() {
   );
 }
 
-/**
- * 项目与分组同构：成员（单独绑定的 skill + 绑定的分组）只保存一次，每个 Agent 独立决定
- * 是否写进这个项目的目录。卡片、Agent 图标、需要检查 / 有待应用修改都和分组共用
- * （见 `components/groups`），只是写到项目目录而不是 Agent 的全局目录。
- */
+/** 项目一键启停同一组 Skill，不跟随全局分组的 Agent 策略。 */
 function ProjectsContent() {
   const requestNavigation = useNavigationGuard();
   const projectsQuery = useProjects();
@@ -120,8 +113,8 @@ function ProjectsContent() {
   );
   const { data: skills = [] } = useSkills();
   const { data: groups = [] } = useGroups();
-  const { data: allAgents = [], isDetecting, detectionFailed } = useAgents();
   const { data: settings } = useSettings();
+  const remoteTarget = useTarget().id !== "local";
   // 同一份项目列表也在 MCP 项目页：移除项目前两边都要停用
   const mcpStatus = useQuery({
     queryKey: queryKeys.mcpStatus,
@@ -131,25 +124,6 @@ function ProjectsContent() {
     refetchInterval: MCP_STATUS_POLL_INTERVAL,
   });
   const client = useQueryClient();
-  const projectAgents = useMemo(
-    () => allAgents.filter((a) => a.supportsProjectSkills),
-    [allAgents],
-  );
-  const managedIds = useMemo(
-    () =>
-      new Set(
-        projectAgents
-          .filter((a) => !settings?.disabledAgents?.includes(a.id))
-          .map((a) => a.id),
-      ),
-    [projectAgents, settings?.disabledAgents],
-  );
-  const [viewAgentId, setViewAgentId] = useGroupAgentView(
-    "skills",
-    [...managedIds],
-    "projects",
-  );
-  const viewAgent = projectAgents.find((a) => a.id === viewAgentId);
   const [query, setQuery] = useState("");
   const [detail, setDetail] = useState<{
     id: string;
@@ -174,62 +148,69 @@ function ProjectsContent() {
   });
   const tokens = useMemo(() => tokenIndex(skills), [skills]);
   const skillName = (id: string) => skills.find((s) => s.id === id)?.name;
-  const activeIds = (p: ProjectBinding) =>
-    (p.deployments ?? []).map((d) => d.agentId);
+  const deployed = (p: ProjectBinding) => !!p.deployment;
   const mcpActive = (p: ProjectBinding) =>
     Object.keys(mcpStatus.data?.projects?.[p.id]?.active ?? {}).length > 0;
 
-  /** 各 Agent 对这个项目的状态，由部署明细算出；卡片和详情标题栏共用 */
-  function cardState(p: ProjectBinding): GroupCardState {
+  function cardState(p: ProjectBinding): ProjectCardState {
     const members = projectSkillIds(p, groups);
     const existing = members.filter((id) => skillName(id));
-    const statuses: AgentGroupStatus[] = projectAgents
-      .filter(
-        (a) =>
-          managedIds.has(a.id) ||
-          (p.deployments ?? []).some((d) => d.agentId === a.id),
-      )
-      .map((a) => {
-        const deployed = (p.deployments ?? []).find((d) => d.agentId === a.id);
-        const detection = agentDetection(a, { isDetecting, detectionFailed });
-        const dir = projectSkillDirectory(a);
-        return {
-          where: dir
-            ? `${dir}${SHARED_DIRS[dir] ? `（${SHARED_DIRS[dir]}）` : ""}`
-            : undefined,
-          agentId: a.id,
-          label: a.displayName,
-          managed: managedIds.has(a.id),
-          note: detection.note,
-          dimmed: detection.notInstalled,
-          active: !!deployed,
-          changed:
-            !!deployed &&
-            (deployed.stale || !sameMembers(deployed.skillIds, existing)),
-          issue: deployed?.issue ?? undefined,
-        };
+    const missing =
+      existing.length < members.length ||
+      p.groupIds.some((id) => !groups.some((g) => g.id === id));
+    const active = deployed(p);
+    const unsupported = remoteTarget && p.deployment === undefined;
+    const deployment = p.deployment;
+    const changed =
+      !!deployment &&
+      (deployment.stale || !sameMembers(deployment.skillIds, existing));
+    const badges: GroupCardState["badges"] = [];
+    if (active) {
+      badges.push(
+        deployment?.issue
+          ? { label: "需要检查", tone: "warning", title: deployment.issue }
+          : { label: "使用中", tone: "success", title: "项目共享 Skill" },
+      );
+    }
+    if (changed)
+      badges.push({
+        label: "有待应用修改",
+        tone: "warning",
+        title: "成员或 Hub 来源有变化，还没写入",
       });
-    return groupCardState({
-      statuses,
-      used: statuses.some((s) => s.active),
-      memberCount: members.length,
-      missingMembers:
-        existing.length < members.length ||
-        p.groupIds.some((id) => !groups.some((g) => g.id === id)),
-      viewAgentId: viewAgent?.id,
-      labels: PROJECT_CARD_LABELS("skill"),
-    });
+    if (missing) badges.push({ label: "成员已缺失", tone: "warning" });
+    return {
+      used: active,
+      highlighted: active,
+      active,
+      badges,
+      unsupported,
+      toggles: [],
+      blocked: missing
+        ? "成员已缺失，请先编辑项目"
+        : members.length
+          ? undefined
+          : "项目还没有选择 skill",
+      applyLabel: changed
+        ? "应用修改"
+        : deployment?.issue
+          ? "重新应用"
+          : undefined,
+    };
   }
-  // 只传这个项目和 Agent，成员用已保存的：后端按最新状态计算，不会撤掉别处（另一个
-  // 窗口、命令行）刚为其他 Agent 做的启用，也不会用这里还没刷新的成员覆盖
-  const toggle = (p: ProjectBinding, agentId: string, on: boolean) =>
-    void run(() => projectsApi.setAgent(p.id, agentId, on).then(checked), {
-      success: `${on ? "项目已启用" : "项目已停用"}，${RELOAD}`,
+  // 成员和启停状态由后端在锁内读取，不依赖界面上的快照。
+  const toggle = (p: ProjectBinding, on: boolean) =>
+    void run(() => projectsApi.setEnabled(p.id, on).then(checked), {
+      success: (result) =>
+        `项目共享 Skill 已${result.enabled ? "启用" : "停用"}${result.effect === "deployed" ? `，${RELOAD}` : ""}`,
       notice: (report) => untouchedSkillNote(report.untouched),
     });
   const reapply = (p: ProjectBinding) =>
     void run(() => projectsApi.reapply(p.id).then(checked), {
-      success: `修改已写入，${RELOAD}`,
+      success: (result) =>
+        result.effect === "deployed"
+          ? `项目共享 Skill 已更新，${RELOAD}`
+          : "项目尚未启用，没有写入 Skill",
       notice: (report) => untouchedSkillNote(report.untouched),
     });
 
@@ -257,7 +238,7 @@ function ProjectsContent() {
       <ProjectCreateDialog
         open={creating}
         onOpenChange={setCreating}
-        description="选一个项目根目录，之后选择只在这个项目里用的 skill，再在卡片上为需要的 Agent 启用。"
+        description="选一个项目根目录，选择成员后统一启用，让在这个项目工作的 Agent 共享 Skill。"
       />
       <ConfirmDialog
         open={!!deleting}
@@ -303,7 +284,7 @@ function ProjectsContent() {
             missing={projectsQuery.isSuccess && !liveActive}
             state={cardState(active)}
             busy={busy}
-            onToggle={(agentId, on) => toggle(active, agentId, on)}
+            onToggle={(on) => toggle(active, on)}
             onReapply={() => reapply(active)}
             onBack={() => requestNavigation(() => setDetail(null))}
           />
@@ -320,7 +301,7 @@ function ProjectsContent() {
     (sum, p) => sum + (p.uncollectedSkillCount ?? 0),
     0,
   );
-  const enabledProjects = projects.filter((p) => activeIds(p).length).length;
+  const enabledProjects = projects.filter(deployed).length;
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {tools}
@@ -341,38 +322,32 @@ function ProjectsContent() {
           labels={{
             ...PROJECT_BOARD_LABELS("skill"),
             emptyDescription:
-              "绑定一个项目目录，就能让某些 skill 只对这个项目生效。项目级默认用文件复制而不是软链——软链进 git 是一个指向本机绝对路径的死链。",
+              "绑定项目目录后，统一启用在这个项目里共享的 Skill。默认复制，便于随项目提交到 Git。",
           }}
           summary={
-            <GroupAgentFilter
-              noun="项目"
-              total={projects.length}
-              agents={projectAgents.filter((a) => managedIds.has(a.id))}
-              current={(agentId) =>
-                projects.filter((p) => activeIds(p).includes(agentId)).length
-              }
-              selected={viewAgent?.id ?? null}
-              onSelect={setViewAgentId}
-            >
-              <SkillBackups scope="projects" />
-              <SummaryStat
-                title={`未托管：各项目目录中未托管、未部署的 skill，共 ${uncollected} 个`}
-              >
-                未托管 {uncollected}
-              </SummaryStat>
-              <SummaryStat
-                title={`已启用：至少有一个 Agent 已启用的项目，共 ${enabledProjects} 个`}
-              >
-                已启用 {enabledProjects}
-              </SummaryStat>
-            </GroupAgentFilter>
+            <SummaryBar>
+              <SummaryStat>项目 {projects.length}</SummaryStat>
+              <SummaryEnd className="ml-auto">
+                <SkillBackups scope="projects" />
+                <SummaryStat
+                  title={`未托管：各项目目录中未托管、未部署的 skill，共 ${uncollected} 个`}
+                >
+                  未托管 {uncollected}
+                </SummaryStat>
+                <SummaryStat
+                  title={`已启用：有 Studio Skill 部署的项目，共 ${enabledProjects} 个`}
+                >
+                  已启用 {enabledProjects}
+                </SummaryStat>
+              </SummaryEnd>
+            </SummaryBar>
           }
         >
           {visible.map((p) => {
             const members = projectSkillIds(p, groups);
             const rowTokens = sumTokens(tokens, members);
             const state = cardState(p);
-            const locked = state.used || mcpActive(p);
+            const locked = state.unsupported || state.used || mcpActive(p);
             return (
               <GroupCard
                 key={p.id}
@@ -422,37 +397,30 @@ function ProjectsContent() {
                     <FolderOpen className="h-4 w-4" />
                   </Button>
                 }
-                removal={
-                  locked && !state.used
-                    ? {
-                        ...PROJECT_REMOVAL,
-                        blocked: "请先在 MCP 项目里停用所有 Agent",
-                      }
-                    : PROJECT_REMOVAL
-                }
+                removal={{
+                  ...PROJECT_REMOVAL,
+                  blocked: state.unsupported
+                    ? PROJECT_HELPER_UPDATE
+                    : state.used
+                      ? "请先停用项目 Skill"
+                      : "请先在 MCP 项目里停用所有 Agent",
+                }}
                 state={{ ...state, used: locked }}
-                viewAgent={
-                  viewAgent && {
-                    id: viewAgent.id,
-                    label: viewAgent.displayName,
-                  }
-                }
-                dragDisabled={
-                  busy || reorder.isPending || !!viewAgent || !!keyword
-                }
-                dragHint={
-                  viewAgent
-                    ? "在「全部」视角下拖动排序"
-                    : keyword
-                      ? "清除搜索后拖动排序"
-                      : undefined
-                }
+                dragDisabled={busy || reorder.isPending || !!keyword}
+                dragHint={keyword ? "清除搜索后拖动排序" : undefined}
                 busy={busy}
                 deleting={busy && deleting?.id === p.id}
                 onOpen={() => setDetail({ id: p.id, opened: p })}
                 onDelete={() => setDeleting(p)}
-                onToggle={(agentId, on) => toggle(p, agentId, on)}
-                onReapply={() => reapply(p)}
+                controls={
+                  <ProjectSharedControls
+                    name={p.name}
+                    state={state}
+                    busy={busy}
+                    onToggle={(on) => toggle(p, on)}
+                    onReapply={() => reapply(p)}
+                  />
+                }
               />
             );
           })}
@@ -463,8 +431,72 @@ function ProjectsContent() {
   );
 }
 
+interface ProjectCardState extends GroupCardState {
+  active: boolean;
+  unsupported: boolean;
+  applyLabel?: string;
+}
+
+function ProjectSharedControls({
+  name,
+  state,
+  busy,
+  onToggle,
+  onReapply,
+}: {
+  name: string;
+  state: ProjectCardState;
+  busy: boolean;
+  onToggle: (on: boolean) => void;
+  onReapply: () => void;
+}) {
+  if (state.unsupported)
+    return (
+      <span className="text-xs text-muted-foreground">
+        {PROJECT_HELPER_UPDATE}
+      </span>
+    );
+  const label = state.active ? "停用" : "启用";
+  return (
+    <div className="flex shrink-0 items-center gap-2">
+      {state.applyLabel && (
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={busy || !!state.blocked}
+          aria-label={`${state.applyLabel}「${name}」`}
+          title={state.blocked ?? SHARED_LAYOUT}
+          onClick={onReapply}
+        >
+          <RefreshCw className="h-4 w-4" />
+          {state.applyLabel}
+        </Button>
+      )}
+      <Button
+        size="sm"
+        variant={state.active ? "outline" : "default"}
+        disabled={busy || (!state.active && !!state.blocked)}
+        aria-label={`${label}「${name}」`}
+        title={
+          state.active
+            ? "只撤下 Studio 部署的项目 Skill"
+            : (state.blocked ?? SHARED_LAYOUT)
+        }
+        onClick={() => onToggle(!state.active)}
+      >
+        {state.active ? (
+          <Square className="h-4 w-4" />
+        ) : (
+          <Play className="h-4 w-4" />
+        )}
+        {label}
+      </Button>
+    </div>
+  );
+}
+
 /** 写入报告里有失败的 skill 时当作失败：修改已保留，用户检查后重试 */
-function checked(report: LinkReport): LinkReport {
+function checked<T extends LinkReport>(report: T): T {
   if (report.failed.length)
     throw new Error(
       `部分 skill 写入失败：${report.failed.map((f) => f.skillName).join("、")}`,
@@ -482,10 +514,10 @@ function ProjectDetail({
   onBack,
 }: {
   project: ProjectBinding;
-  state: GroupCardState;
+  state: ProjectCardState;
   busy: boolean;
   missing?: boolean;
-  onToggle: (agentId: string, on: boolean) => void;
+  onToggle: (on: boolean) => void;
   onReapply: () => void;
   onBack: () => void;
 }) {
@@ -537,9 +569,8 @@ function ProjectDetail({
       groupIds: [...v.groupIds].sort(),
     });
   const dirty = fingerprint(value) !== fingerprint(saved);
-  const locked = writing || busy || !!pending || missing;
+  const locked = writing || busy || !!pending || missing || state.unsupported;
   useUnsavedProject(dirty, writing || busy || !!pending);
-  const activeAgents = (project.deployments ?? []).map((d) => d.agentId);
   const agentName = (id: string) =>
     agents.find((a) => a.id === id)?.displayName ?? id;
 
@@ -567,23 +598,23 @@ function ProjectDetail({
         ? prev[key].filter((x) => x !== id)
         : [...prev[key], id],
     }));
-  // 已启用 Agent 上没有可用版本的 skill 不能新选
-  const variantIssue = (skill: (typeof skills)[number]) =>
-    activeAgents
-      .map((id) => skill.agents[id]?.unavailableReason)
-      .filter(Boolean)
-      .join("；");
+  const variantIssue = (skill: (typeof skills)[number]) => {
+    const variants = skill.installation?.variants;
+    return variants?.length && !variants.some((v) => v.key === "generic")
+      ? "没有可用于项目共享的通用版"
+      : undefined;
+  };
   async function save() {
     setWriting(true);
     setError(null);
     try {
-      // 写入哪些 Agent 由后端按当前部署确定；打开时的成员用来核对别处是否改过
       const report = checked(await projectsApi.save(project.id, value, saved));
       setSaved(value);
       await refreshLocal();
-      const done = activeAgents.length
-        ? `已保存并写入 ${activeAgents.map(agentName).join("、")}，${RELOAD}`
-        : "已保存，可在卡片上为需要的 Agent 启用";
+      const done =
+        report.effect === "deployed"
+          ? `已保存项目共享 Skill，${RELOAD}`
+          : "已保存，可启用项目共享 Skill";
       const note = untouchedSkillNote(report.untouched);
       if (note) toast.warning(`${done}。${note}。`, { duration: 8000 });
       else toast.success(done);
@@ -601,26 +632,12 @@ function ProjectDetail({
         root={project.root}
         onBack={onBack}
         agents={
-          <GroupAgentToggles
-            groupName={project.name}
-            busy={locked}
-            locked={
-              missing
-                ? "记录已在别处删除"
-                : dirty
-                  ? "先保存修改，再为 Agent 启停"
-                  : undefined
-            }
-            agents={state.toggles}
+          <ProjectSharedControls
+            name={project.name}
+            state={state}
+            busy={locked || dirty}
             onToggle={onToggle}
-            reapply={
-              state.reapply && {
-                label: state.reapply.label,
-                targets: state.reapply.targets,
-                disabled: state.reapply.disabled,
-                onClick: onReapply,
-              }
-            }
+            onReapply={onReapply}
           />
         }
         actions={
@@ -637,9 +654,9 @@ function ProjectDetail({
           onClick: () => void save(),
           pending: writing,
           disabled: locked || !dirty,
-          title: activeAgents.length
-            ? `保存并写入 ${activeAgents.map(agentName).join("、")}`
-            : "保存成员；还没有 Agent 启用，不写入项目",
+          title: state.active
+            ? "保存并写入项目共享目录"
+            : "只保存成员，不写入项目",
         }}
       />
       <DetailConflictNotice missing={missing} />
@@ -656,8 +673,8 @@ function ProjectDetail({
             <SkillBackups scope={`project:${project.id}`} />
           </div>
           <p className="text-xs text-muted-foreground">
-            项目原件收录时迁入 Hub，原位置仅留软链接，不保留独立原件； 卡片上的
-            Agent 启停只作用于下面选择的成员。
+            {SHARED_LAYOUT}。统一启停只影响下方选择的成员，不动项目手工 Skill。
+            收录原件仍会迁入 Hub，并保留原入口的软链接。
           </p>
           {localSkills.isPending && (
             <p className="text-sm text-muted-foreground">扫描中…</p>
@@ -691,9 +708,14 @@ function ProjectDetail({
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2">
                   <p className="truncate text-sm font-medium">{skill.name}</p>
-                  <span className="shrink-0" title={agentName(skill.agentId)}>
-                    <AgentIcon agentId={skill.agentId} size="sm" />
-                  </span>
+                  <SourceMark
+                    id={skill.agentId}
+                    label={
+                      skill.agentId === "agent"
+                        ? "项目共享"
+                        : agentName(skill.agentId)
+                    }
+                  />
                   {skill.tokens && (
                     <Badge
                       variant="outline"

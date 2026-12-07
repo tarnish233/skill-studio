@@ -98,11 +98,11 @@ describe("groupsApi", () => {
 });
 
 describe("projectsApi", () => {
-  it("setAgent 只传项目和 Agent；reapply 只传项目；save 带上打开时的成员", async () => {
-    await projectsApi.setAgent("p1", "codex", false);
+  it("共享启停与应用只传项目；save 带上打开时的成员", async () => {
+    await projectsApi.setEnabled("p1", false);
     expect(lastCall()).toEqual({
-      command: "set_project_agent",
-      args: { projectId: "p1", agentId: "codex", enabled: false },
+      command: "set_project_enabled",
+      args: { projectId: "p1", enabled: false },
     });
     await projectsApi.reapply("p1");
     expect(lastCall()).toEqual({
@@ -121,21 +121,6 @@ describe("projectsApi", () => {
         projectId: "p1",
         members,
         expected: { skillIds: [], groupIds: [], linkMode: "copy" },
-      },
-    });
-  });
-
-  it("update 只传要改的字段，其余为 null", async () => {
-    await projectsApi.update("p1", { agentIds: ["codex"] });
-    expect(lastCall()).toEqual({
-      command: "update_project",
-      args: {
-        projectId: "p1",
-        name: null,
-        agentIds: ["codex"],
-        skillIds: null,
-        groupIds: null,
-        linkMode: null,
       },
     });
   });

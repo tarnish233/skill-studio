@@ -365,7 +365,7 @@ fn claude_uses_directory_name_and_does_not_change_unrelated_native_rules() {
 
 #[test]
 #[serial]
-fn project_applies_a_shared_group_to_every_selected_agent() {
+fn project_applies_a_group_to_both_shared_entries() {
     let env = Env::new();
     let studio = env.studio();
     let mut c = studio.load_config().unwrap();
@@ -375,15 +375,14 @@ fn project_applies_a_shared_group_to_every_selected_agent() {
         "P".into(),
         env.path().join("project"),
     );
-    p.agent_ids = vec!["codex".into(), "claude-code".into()];
     p.group_ids = vec!["a".into()];
     fs::create_dir_all(&p.root).unwrap();
     c.projects.push(p);
-    let r = studio.apply_project(&mut c, "p").unwrap();
+    let r = studio.set_project_enabled(&mut c, "p", true).unwrap();
     assert!(r.failed.is_empty());
     let mut agents: Vec<_> = r.success.iter().map(|x| x.agent_id.clone()).collect();
     agents.sort();
-    assert_eq!(agents, vec!["claude-code".to_string(), "codex".to_string()]);
+    assert_eq!(agents, vec!["agent".to_string(), "claude-code".to_string()]);
 }
 
 #[test]

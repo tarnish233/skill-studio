@@ -373,19 +373,27 @@ struct CleanupPlan {
 
 fn linked_by_agent_or_project(config: &AppConfig, target: &Path) -> Result<bool> {
     let overrides = &config.settings.agent_dir_overrides;
+    let points_to_target = |entry: &scanner::ScannedEntry| {
+        matches!(entry.kind, EntryKind::Link { .. })
+            && scanner::link_destination(&entry.path)
+                .is_ok_and(|path| paths::paths_alias(&path, target))
+    };
     for agent in AGENTS {
-        let roots = agent.resolved_global_roots(overrides).into_iter().chain(
-            config
-                .projects
+        for root in agent.resolved_global_roots(overrides) {
+            if scanner::scan_root(&root, agent)?
                 .iter()
-                .filter_map(|project| agent.project_root(&project.root)),
-        );
-        for root in roots {
-            if scanner::scan_root(&root, agent)?.iter().any(|entry| {
-                matches!(entry.kind, EntryKind::Link { .. })
-                    && scanner::link_destination(&entry.path)
-                        .is_ok_and(|path| paths::paths_alias(&path, target))
-            }) {
+                .any(points_to_target)
+            {
+                return Ok(true);
+            }
+        }
+    }
+    for project in &config.projects {
+        for root in crate::models::project::scan_roots(&project.root) {
+            if scanner::scan_project_root(&root)?
+                .iter()
+                .any(points_to_target)
+            {
                 return Ok(true);
             }
         }

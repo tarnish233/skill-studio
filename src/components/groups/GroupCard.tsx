@@ -38,6 +38,7 @@ export function GroupCard({
   removal = GROUP_REMOVAL,
   state,
   viewAgent,
+  controls,
   dragDisabled,
   dragHint,
   busy,
@@ -74,10 +75,14 @@ export function GroupCard({
   deleting: boolean;
   onOpen: () => void;
   onDelete: () => void;
-  onToggle: (agentId: string, activate: boolean) => void;
-  /** 依次为这些 Agent 重新应用 */
-  onReapply: (agentIds: string[]) => void;
-}) {
+} & (
+  | {
+      controls?: never;
+      onToggle: (agentId: string, activate: boolean) => void;
+      onReapply: (agentIds: string[]) => void;
+    }
+  | { controls: ReactNode; onToggle?: never; onReapply?: never }
+)) {
   const {
     attributes,
     listeners,
@@ -151,34 +156,37 @@ export function GroupCard({
             <Trash2 className="h-4 w-4" />
           </Button>
         </RowActions>
-        {viewAgent && state.view ? (
-          <AgentGroupAction
-            agent={viewAgent.label}
-            groupName={name}
-            active={state.view.active}
-            blocked={state.blocked}
-            reapply={state.view.reapply}
-            busy={busy}
-            onActivate={() => onToggle(viewAgent.id, true)}
-            onStop={() => onToggle(viewAgent.id, false)}
-            onReapply={() => onReapply([viewAgent.id])}
-          />
-        ) : (
-          <GroupAgentToggles
-            groupName={name}
-            busy={busy}
-            agents={state.toggles}
-            onToggle={onToggle}
-            reapply={
-              state.reapply && {
-                label: state.reapply.label,
-                targets: state.reapply.targets,
-                disabled: state.reapply.disabled,
-                onClick: () => onReapply(state.reapply!.agentIds),
-              }
-            }
-          />
-        )}
+        {controls ??
+          (onToggle &&
+            onReapply &&
+            (viewAgent && state.view ? (
+              <AgentGroupAction
+                agent={viewAgent.label}
+                groupName={name}
+                active={state.view.active}
+                blocked={state.blocked}
+                reapply={state.view.reapply}
+                busy={busy}
+                onActivate={() => onToggle(viewAgent.id, true)}
+                onStop={() => onToggle(viewAgent.id, false)}
+                onReapply={() => onReapply([viewAgent.id])}
+              />
+            ) : (
+              <GroupAgentToggles
+                groupName={name}
+                busy={busy}
+                agents={state.toggles}
+                onToggle={onToggle}
+                reapply={
+                  state.reapply && {
+                    label: state.reapply.label,
+                    targets: state.reapply.targets,
+                    disabled: state.reapply.disabled,
+                    onClick: () => onReapply(state.reapply!.agentIds),
+                  }
+                }
+              />
+            )))}
       </ListItemRow>
     </div>
   );

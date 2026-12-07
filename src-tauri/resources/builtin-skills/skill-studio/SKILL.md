@@ -52,12 +52,12 @@ skill-studio groups enable 前端 --agent claude-code
 skill-studio groups enable 前端 --agent codex   # 与其他已启用分组叠加
 skill-studio projects create ~/work/app --name app
 skill-studio projects add app --skills pdf --groups 前端
-skill-studio projects enable app --agent codex
+skill-studio projects enable app          # 一次开启项目共享 Skill
 skill-studio projects set app --link-mode copy
 skill-studio projects gitignore app
 ```
 
-成员保存会写入已启用的 Agent；启停只动所选 Agent，不影响其他分组。
+全局分组按 Agent 启停。项目 Skill 则统一启停：已启用时保存成员会更新 `.agents/skills` 和 Claude Code 兼容入口 `.claude/skills`，不会更动全局配置。
 
 ## 项目原件
 
@@ -133,6 +133,7 @@ skill-studio backups delete mcp --unrestorable --yes
 ```bash
 skill-studio groups apply 前端
 skill-studio projects apply app
+skill-studio projects disable app          # 撤下 Studio 部署的项目共享 Skill
 skill-studio mcp groups apply 常用
 skill-studio mcp projects apply app
 skill-studio groups disable 前端 --agent codex

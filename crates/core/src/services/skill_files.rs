@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     fs::{atomic, paths},
-    models::{agent::AGENTS, config::AppConfig},
+    models::{agent::AGENTS, config::AppConfig, project::scan_roots as project_scan_roots},
     Error, Result,
 };
 use serde::{Deserialize, Serialize};
@@ -87,11 +87,7 @@ impl Studio {
             let p = config
                 .project(id)
                 .ok_or_else(|| Error::NotFound("项目".into()))?;
-            if !AGENTS
-                .iter()
-                .filter_map(|a| a.project_root(&p.root))
-                .any(|r| r == parent)
-            {
+            if !project_scan_roots(&p.root).any(|r| r.path == parent) {
                 return Err(Error::invalid("不是项目 skill 路径"));
             }
             let rp = p.root.canonicalize().map_err(|e| Error::io(&p.root, e))?;
@@ -99,12 +95,7 @@ impl Studio {
             if !real.starts_with(rp) {
                 return Err(Error::invalid("项目 skill 目录指向外部"));
             }
-            let globals: Vec<_> = AGENTS
-                .iter()
-                .flat_map(|a| a.resolved_global_roots(&config.settings.agent_dir_overrides))
-                .chain(std::iter::once(self.store().hub_dir(config)))
-                .collect();
-            linker::ensure_distinct_roots(parent, &globals)?;
+            linker::ensure_distinct_roots(parent, &self.project_protected_roots(config))?;
         } else if let Some(id) = scope.strip_prefix("local:") {
             let owned = config.skill_provenance.get(id).is_some_and(|record| {
                 matches!(
@@ -359,10 +350,7 @@ impl Studio {
                 continue;
             }
             let Some(project) = config.projects.iter().find(|p| {
-                AGENTS
-                    .iter()
-                    .filter_map(|a| a.project_root(&p.root))
-                    .any(|r| Some(r.as_path()) == original.parent())
+                project_scan_roots(&p.root).any(|r| Some(r.path.as_path()) == original.parent())
             }) else {
                 continue;
             };

@@ -36,7 +36,6 @@ it("项目卡片上的 token 体量按「直接绑定 + 绑定分组」去重后
     makeProject({
       id: "p1",
       name: "webapp",
-      agentIds: ["claude-code"],
       skillIds: ["a"],
       groupIds: ["g1"],
     }),
@@ -59,7 +58,6 @@ it("绑定的所有分组都计入 —— 分组不区分当年用哪个 Agent �
     makeProject({
       id: "p1",
       name: "webapp",
-      agentIds: ["claude-code"],
       skillIds: ["a"],
       groupIds: ["g1", "g2"],
     }),
@@ -69,7 +67,7 @@ it("绑定的所有分组都计入 —— 分组不区分当年用哪个 Agent �
   expect(await screen.findByText("≈ 2.6k tokens")).toBeInTheDocument();
 });
 
-it("还没有 Agent 启用的项目也按成员显示 token 体量，与分组卡片一致", async () => {
+it("还没启用共享的项目也按成员显示 token 体量，与分组卡片一致", async () => {
   setupSkills();
   handlers.set("list_groups", () => [
     makeGroup({ id: "g1", name: "Dev", skillIds: ["a", "b"] }),
@@ -78,7 +76,6 @@ it("还没有 Agent 启用的项目也按成员显示 token 体量，与分组�
     makeProject({
       id: "p1",
       name: "webapp",
-      agentIds: [],
       skillIds: ["a"],
       groupIds: ["g1"],
     }),
@@ -90,49 +87,29 @@ it("还没有 Agent 启用的项目也按成员显示 token 体量，与分组�
   expect(screen.getAllByText(/tokens$/)).toHaveLength(1);
 });
 
-it("选过 Agent 但还没写入的项目显示为未启用；为另一个 Agent 启用时不会顺带写入它", async () => {
+it("项目卡片统一启停共享 Skill，不传 Agent", async () => {
   setupSkills();
-  const deployed = (agentId: string) => ({
-    agentId,
-    skillIds: ["a"],
-    stale: false,
-    issue: null,
-  });
   handlers.set("list_projects", () => [
     makeProject({
-      id: "both",
-      name: "Both",
-      agentIds: ["codex", "claude-code"],
+      id: "active",
+      name: "Active",
       skillIds: ["a"],
-      deployments: [deployed("codex"), deployed("claude-code")],
+      deployment: { skillIds: ["a"], stale: false },
     }),
-    // 真实数据里的 note 就是这样：给 Codex 选了 skill，但停用了（没有部署）
-    makeProject({
-      id: "draft",
-      name: "Draft",
-      agentIds: ["codex"],
-      skillIds: ["a"],
-    }),
+    makeProject({ id: "draft", name: "Draft", skillIds: ["a"] }),
   ]);
-  handlers.set("set_project_agent", () => ({ success: [], failed: [] }));
+  handlers.set("set_project_enabled", () => ({ success: [], failed: [] }));
   renderWithProviders(<ProjectsPage />);
-  // 胶囊上的数字是启用了这个 Agent 的项目数
-  expect(await screen.findByRole("button", { name: "Codex 1" })).toBeVisible();
-  expect(screen.getByRole("button", { name: "Claude Code 1" })).toBeVisible();
-  expect(screen.getByText("已启用 1")).toBeVisible();
   expect(
-    screen.getByRole("button", { name: "为 Codex 启用「Draft」" }),
+    await screen.findByRole("button", { name: "停用「Active」" }),
   ).toBeVisible();
-  fireEvent.click(
-    screen.getByRole("button", { name: "为 Claude Code 启用「Draft」" }),
-  );
-  // 只告诉后端这一个 Agent：写入哪些由后端按实际部署计算，选过没写入的 Codex 不会顺带写入
+  expect(screen.queryByRole("group", { name: "按 Agent 查看" })).toBeNull();
+  expect(screen.getByText("已启用 1")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "启用「Draft」" }));
   await waitFor(() =>
-    expect(calls.find((c) => c.command === "set_project_agent")?.args).toEqual({
-      projectId: "draft",
-      agentId: "claude-code",
-      enabled: true,
-    }),
+    expect(
+      calls.find((c) => c.command === "set_project_enabled")?.args,
+    ).toEqual({ projectId: "draft", enabled: true }),
   );
 });
 

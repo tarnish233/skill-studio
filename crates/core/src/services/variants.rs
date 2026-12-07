@@ -4,6 +4,7 @@ use crate::error::{Error, Result};
 use crate::models::{
     agent::AGENTS,
     config::{AppConfig, SkillVariant},
+    project::SHARED_SKILL_DIR,
     skill::Skill,
 };
 use std::path::{Path, PathBuf};
@@ -15,9 +16,9 @@ pub const GENERIC: &str = "generic";
 /// Agent paths come from the supported registry, never an unsupported-Agent blacklist.
 pub fn repository_roots() -> std::collections::BTreeMap<&'static str, &'static str> {
     let mut roots =
-        std::collections::BTreeMap::from([("skills", GENERIC), (".agents/skills", GENERIC)]);
+        std::collections::BTreeMap::from([("skills", GENERIC), (SHARED_SKILL_DIR, GENERIC)]);
     for agent in AGENTS {
-        if let Some(path) = agent.project_skill_dir.filter(|p| *p != ".agents/skills") {
+        if let Some(path) = agent.project_skill_dir {
             roots.insert(path, agent.id);
         }
         for root in agent.global_roots.iter().filter(|r| !r.shared) {
@@ -81,6 +82,18 @@ pub fn deployment_source(config: &AppConfig, skill: &Skill, agent: &str) -> Resu
     let mut resolved = skill.clone();
     resolved.source_path = skill.source_path.join(DIRECTORY).join(&selected.key);
     Ok(resolved)
+}
+
+/// Projects share one payload; do not pick a vendor's private variant for other Agents.
+pub fn for_project(config: &AppConfig, skill: &Skill) -> Result<Skill> {
+    let variants = entries(config, skill);
+    if !variants.is_empty() && !variants.iter().any(|v| v.key == GENERIC) {
+        return Err(Error::invalid(format!(
+            "{} 没有可用于项目共享的通用版",
+            skill.name
+        )));
+    }
+    for_agent(config, skill, GENERIC)
 }
 
 pub fn for_agent(config: &AppConfig, skill: &Skill, agent: &str) -> Result<Skill> {

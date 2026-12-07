@@ -184,14 +184,11 @@ fn preview_damage_does_not_block_healthy_group_or_project_and_project_removal_ig
     let root = env.path().join("project");
     fs::create_dir_all(&root).unwrap();
     let mut project = ProjectBinding::new("p".into(), "Project".into(), root.clone());
-    project.agent_ids = vec!["claude-code".into(), "codex".into()];
     project.skill_ids = vec![skill.id.clone()];
     c.projects.push(project);
-    studio.apply_project(&mut c, "p").unwrap();
-    fs::remove_dir_all(variants::payload(&skill.source_path, "codex").unwrap()).unwrap();
-    let report = studio
-        .unapply_project(&mut c, "p", std::slice::from_ref(&skill.id), false)
-        .unwrap();
+    studio.set_project_enabled(&mut c, "p", true).unwrap();
+    fs::remove_dir_all(variants::payload(&skill.source_path, "generic").unwrap()).unwrap();
+    let report = studio.set_project_enabled(&mut c, "p", false).unwrap();
     assert!(report.failed.is_empty());
     assert!(!root.join(".claude/skills/demo").exists());
     assert!(!root.join(".agents/skills/demo").exists());
@@ -278,11 +275,20 @@ fn deployment_checks_reject_bad_actual_sources_for_bundles_and_single_skills() {
         let root = env.path().join("project");
         fs::create_dir_all(&root).unwrap();
         let mut project = ProjectBinding::new("p".into(), "Project".into(), root.clone());
-        project.agent_ids = vec!["codex".into()];
         project.skill_ids = vec![skill.id.clone()];
         c.projects.push(project);
-        assert!(studio.apply_project(&mut c, "p").is_err());
+        if bundled {
+            // A broken Codex-only version does not affect the shared generic payload.
+            studio.set_project_enabled(&mut c, "p", true).unwrap();
+            assert_eq!(body(&root.join(".agents/skills/demo")), "generic");
+            assert_eq!(body(&root.join(".claude/skills/demo")), "generic");
+            studio.set_project_enabled(&mut c, "p", false).unwrap();
+            let generic = variants::payload(&skill.source_path, variants::GENERIC).unwrap();
+            fs::write(generic.join("SKILL.md"), "---\nname: [broken\n---").unwrap();
+        }
+        assert!(studio.set_project_enabled(&mut c, "p", true).is_err());
         assert!(!root.join(".agents/skills/demo").exists());
+        assert!(!root.join(".claude/skills/demo").exists());
         assert_eq!(
             studio
                 .register(
@@ -376,10 +382,9 @@ fn dedicated_only_never_falls_back_to_another_agent_and_project_failure_is_atomi
     let root = env.path().join("project");
     fs::create_dir_all(&root).unwrap();
     let mut project = ProjectBinding::new("p".into(), "Project".into(), root.clone());
-    project.agent_ids = vec!["claude-code".into(), "pi".into()];
     project.skill_ids = vec![skill.id.clone()];
     c.projects.push(project);
-    assert!(studio.apply_project(&mut c, "p").is_err());
+    assert!(studio.set_project_enabled(&mut c, "p", true).is_err());
     assert!(!root.join(".claude/skills/demo").exists());
     assert!(c.projects[0].managed_entries.is_empty());
 }
@@ -398,6 +403,7 @@ fn groups_and_projects_record_resolved_paths_and_protect_bundle_deletion() {
             (".codex/skills/demo", "codex"),
             (".opencode/skills/demo", "opencode"),
             (".dsh/skills/demo", "dsh"),
+            ("skills/demo", "generic"),
         ]),
     )
     .unwrap();
@@ -420,21 +426,14 @@ fn groups_and_projects_record_resolved_paths_and_protect_bundle_deletion() {
     let root = env.path().join("project");
     fs::create_dir_all(&root).unwrap();
     let mut project = ProjectBinding::new("p".into(), "Project".into(), root.clone());
-    project.agent_ids = vec![
-        "claude-code".into(),
-        "codex".into(),
-        "opencode".into(),
-        "deepseek-harness".into(),
-    ];
     project.skill_ids = vec![skill.id.clone()];
     project.group_ids = vec!["g".into()];
     c.projects.push(project);
-    studio.apply_project(&mut c, "p").unwrap();
-    assert_eq!(body(&root.join(".claude/skills/demo")), "claude");
-    assert_eq!(body(&root.join(".agents/skills/demo")), "codex");
-    assert_eq!(body(&root.join(".opencode/skills/demo")), "opencode");
-    assert_eq!(body(&root.join(".dsh/skills/demo")), "dsh");
-    assert_eq!(c.projects[0].managed_entries.len(), 4);
+    studio.set_project_enabled(&mut c, "p", true).unwrap();
+    assert_eq!(body(&root.join(".claude/skills/demo")), "generic");
+    assert_eq!(body(&root.join(".agents/skills/demo")), "generic");
+    assert!(!root.join(".codex/skills/demo").exists());
+    assert_eq!(c.projects[0].managed_entries.len(), 2);
     assert!(c.projects[0]
         .managed_entries
         .iter()

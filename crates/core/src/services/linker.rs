@@ -298,6 +298,19 @@ pub fn replace_dest_with_copy(source: &Path, dest: &Path, skill_id: &str) -> Res
     Ok(hash)
 }
 
+/// Check the canonical source against the directory entry being replaced, not
+/// against the target of a final symlink that we might have installed ourselves.
+pub(crate) fn ensure_distinct_entry(source: &Path, dest: &Path) -> Result<()> {
+    let entry = paths::physical_entry_path(dest);
+    if paths::path_is_within(source, &entry) || paths::path_is_within(&entry, source) {
+        return Err(Error::invalid(format!(
+            "源与目标目录重叠：{}",
+            dest.display()
+        )));
+    }
+    Ok(())
+}
+
 fn prepare_copy(
     source: &Path,
     dest: &Path,
@@ -305,16 +318,8 @@ fn prepare_copy(
     journal: PathBuf,
 ) -> Result<(String, super::transaction::Transaction)> {
     validate_sync_source(source)?;
-    // Compare the entry itself, not a final symlink pointing back to source.
-    let entry = dest
-        .parent()
-        .and_then(|p| p.canonicalize().ok())
-        .map(|p| p.join(dest.file_name().unwrap()))
-        .unwrap_or_else(|| dest.to_path_buf());
     let source_real = source.canonicalize().map_err(|e| Error::io(source, e))?;
-    if paths::path_is_within(&source_real, &entry) || paths::path_is_within(&entry, &source_real) {
-        return Err(Error::invalid("源与目标目录重叠"));
-    }
+    ensure_distinct_entry(&source_real, dest)?;
     let parent = dest
         .parent()
         .ok_or_else(|| Error::config("目标没有父目录"))?;

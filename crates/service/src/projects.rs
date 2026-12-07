@@ -1,22 +1,17 @@
 use std::path::PathBuf;
 
 use skill_studio_core::models::project::ProjectBinding;
-use skill_studio_core::models::skill::{LinkMode, LinkReport};
 use skill_studio_core::Error;
 
-use crate::state::AppState;
+use crate::state::{AppState, ProjectWriteResult};
 
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectView {
     #[serde(flatten)]
     project: ProjectBinding,
-    enabled_agent_ids: Vec<String>,
-    enabled_skill_ids: Vec<String>,
-    enabled_group_ids: Vec<String>,
     uncollected_skill_count: usize,
-    /// 按 Agent 的部署明细：卡片上的 Agent 图标、有待应用修改与需要检查都来自这里
-    deployments: Vec<skill_studio_core::models::project::ProjectDeployment>,
+    deployment: Option<skill_studio_core::models::project::ProjectDeployment>,
 }
 
 pub fn list_project_skills(
@@ -53,63 +48,12 @@ pub fn list_projects(state: &AppState) -> Result<Vec<ProjectView>, String> {
         .map(|project| {
             let uncollected_skill_count = state
                 .studio()
-                .project_local_skills(&config, project)
-                .map_err(String::from)?
-                .iter()
-                .filter(|s| !s.collected && !s.managed && s.entry.frontmatter.is_some())
-                .count();
-            let mut by_agent = std::collections::HashMap::new();
-            for agent in skill_studio_core::models::agent::AGENTS {
-                let Some(root) = agent.project_root(&project.root) else {
-                    continue;
-                };
-                let ids: std::collections::HashSet<_> = project
-                    .managed_entries
-                    .iter()
-                    .filter(|entry| {
-                        entry.target_path.parent() == Some(root.as_path())
-                            && entry.target_path.join("SKILL.md").is_file()
-                            && skill_studio_core::services::linker::link_status(
-                                &entry.source_path,
-                                &entry.target_path,
-                            )
-                            .is_registered()
-                    })
-                    .map(|entry| entry.skill_id.clone())
-                    .collect();
-                if !ids.is_empty() {
-                    by_agent.insert(agent.id.to_string(), ids);
-                }
-            }
-            let mut enabled_agent_ids: Vec<_> = by_agent.keys().cloned().collect();
-            enabled_agent_ids.sort();
-            let mut enabled_skill_ids: Vec<_> = by_agent.values().flatten().cloned().collect();
-            enabled_skill_ids.sort();
-            enabled_skill_ids.dedup();
-            let mut enabled_group_ids: Vec<_> = project
-                .group_ids
-                .iter()
-                .filter(|id| {
-                    config.group(id).is_some_and(|group| {
-                        !group.skill_ids.is_empty()
-                            && by_agent
-                                .values()
-                                .any(|skills| group.skill_ids.iter().all(|id| skills.contains(id)))
-                    })
-                })
-                .cloned()
-                .collect();
-            enabled_group_ids.sort();
-            enabled_group_ids.dedup();
+                .project_uncollected_skill_count(&config, project)
+                .map_err(String::from)?;
             Ok(ProjectView {
                 project: project.clone(),
-                enabled_agent_ids,
-                enabled_skill_ids,
-                enabled_group_ids,
                 uncollected_skill_count,
-                deployments: skill_studio_core::services::project_write::project_deployments(
-                    project,
-                ),
+                deployment: skill_studio_core::services::project_write::project_deployment(project),
             })
         })
         .collect()
@@ -146,57 +90,19 @@ pub fn create_project(
         .map_err(Into::into)
 }
 
-pub fn update_project(
-    state: &AppState,
-    project_id: String,
-    name: Option<String>,
-    agent_ids: Option<Vec<String>>,
-    skill_ids: Option<Vec<String>>,
-    group_ids: Option<Vec<String>>,
-    link_mode: Option<LinkMode>,
-) -> Result<ProjectBinding, String> {
-    state
-        .mutate(|_, config| {
-            let project = config
-                .project_mut(&project_id)
-                .ok_or_else(|| Error::NotFound(format!("项目 {project_id}")))?;
-            if let Some(n) = name {
-                let n = n.trim().to_string();
-                if n.is_empty() {
-                    return Err(Error::invalid("项目名不能为空"));
-                }
-                project.name = n;
-            }
-            if let Some(a) = agent_ids {
-                project.agent_ids = a;
-            }
-            if let Some(s) = skill_ids {
-                project.skill_ids = s;
-            }
-            if let Some(g) = group_ids {
-                project.group_ids = g;
-            }
-            if let Some(m) = link_mode {
-                project.link_mode = m;
-            }
-            Ok(project.clone())
-        })
-        .map_err(Into::into)
-}
-
-/// 删除项目绑定。只删元数据，已写进项目目录的 skill 不动 ——
-/// 那些文件可能已经提交进 git 了，替用户决定删除是越权。
-/// 它的 MCP 记录一并清掉；还有 Agent 在用项目的 MCP 时拒绝，免得项目没了、写进去的 MCP
-/// 却再也没有地方停用
+/// 只在 Skill 和 MCP 部署都停用后删除项目绑定。既不删除项目中的手工文件，
+/// 也不丢弃仍需用于停用的部署记录。
 pub fn delete_project(state: &AppState, project_id: String) -> Result<(), String> {
     state
         .transactional(|studio, config| {
-            let mut next = config.clone();
-            let before = next.projects.len();
-            next.projects.retain(|p| p.id != project_id);
-            if next.projects.len() == before {
-                return Err(Error::NotFound(format!("项目 {project_id}")));
+            let project = config
+                .project(&project_id)
+                .ok_or_else(|| Error::NotFound(format!("项目 {project_id}")))?;
+            if project.is_enabled() {
+                return Err(Error::invalid("项目还有 Skill 部署，请先停用"));
             }
+            let mut next = config.clone();
+            next.projects.retain(|p| p.id != project_id);
             // 锁顺序：配置 → MCP。MCP 在确认项目没有部署后调用配置保存；
             // 如果随后提交 MCP 失败，在这两把锁内还原配置。
             skill_studio_mcp::management::projects::forget_with(
@@ -288,29 +194,6 @@ mod project_deletion_tests {
 }
 
 /// 把项目绑定写进各 agent 的项目目录
-pub fn apply_project(
-    state: &AppState,
-    project_id: String,
-    selection: Option<skill_studio_core::models::project::ProjectSelection>,
-) -> Result<LinkReport, String> {
-    state
-        .write_project(&project_id, selection)
-        .map_err(Into::into)
-}
-
-pub fn unapply_project(
-    state: &AppState,
-    project_id: String,
-    skill_ids: Vec<String>,
-    force: Option<bool>,
-) -> Result<LinkReport, String> {
-    state
-        .transactional(|studio, config| {
-            studio.unapply_project(config, &project_id, &skill_ids, force.unwrap_or(false))
-        })
-        .map_err(Into::into)
-}
-
 /// 往项目的 .gitignore 追加部署痕迹文件。
 ///
 /// 项目级默认 Copy，会在每个 skill 目录里留下 `.skill-studio-copy.json`。
@@ -392,30 +275,29 @@ fn uuid_v4() -> String {
     uuid::Uuid::new_v4().to_string()
 }
 
-/// 为一个 Agent 启用或停用项目，成员用已保存的；已经是目标状态时什么也不做
-pub fn set_project_agent(
+/// 启用或停用整项目的共享 Skill。
+pub fn set_project_enabled(
     state: &AppState,
     project_id: String,
-    agent_id: String,
     enabled: bool,
-) -> Result<LinkReport, String> {
+) -> Result<ProjectWriteResult, String> {
     state
-        .set_project_agent(&project_id, &agent_id, enabled)
+        .set_project_enabled(&project_id, enabled)
         .map_err(Into::into)
 }
 
-/// 按已保存的成员重新写入项目已启用的全部 Agent（应用修改）
-pub fn reapply_project(state: &AppState, project_id: String) -> Result<LinkReport, String> {
+/// 按已保存的成员更新项目共享 Skill。
+pub fn reapply_project(state: &AppState, project_id: String) -> Result<ProjectWriteResult, String> {
     state.reapply_project(&project_id).map_err(Into::into)
 }
 
-/// 保存成员并写入已启用的 Agent；`expected` 是打开详情时的成员，别处改过就不覆盖
+/// 保存成员，启用共享时同步写入；`expected` 用于避免覆盖其他客户端的修改。
 pub fn save_project(
     state: &AppState,
     project_id: String,
     members: crate::state::ProjectMembers,
     expected: Option<crate::state::ProjectMembers>,
-) -> Result<LinkReport, String> {
+) -> Result<ProjectWriteResult, String> {
     state
         .save_project(&project_id, members, expected)
         .map_err(Into::into)

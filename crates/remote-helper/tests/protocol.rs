@@ -388,9 +388,21 @@ fn desktop_project_group_and_hub_workflow_uses_the_remote_home() {
     );
     assert!(project.get("error").is_none(), "{project}");
     let project_id = &project["result"]["id"];
-    let apply = session.call("apply_project", json!({"projectId":project_id,"selection":{"agentIds":["claude-code"],"skillIds":[id],"groupIds":[],"linkMode":"copy"}}));
-    assert!(apply.get("error").is_none(), "{apply}");
+    let save = session.call(
+        "save_project",
+        json!({"projectId":project_id,"members":{"skillIds":[id],"groupIds":[],"linkMode":"copy"}}),
+    );
+    assert_eq!(save["result"]["effect"], "saved", "{save}");
+    assert_eq!(save["result"]["enabled"], false);
+    assert!(!project_root.join(".agents").exists());
+    let enable = session.call(
+        "set_project_enabled",
+        json!({"projectId":project_id,"enabled":true}),
+    );
+    assert_eq!(enable["result"]["effect"], "deployed", "{enable}");
+    assert_eq!(enable["result"]["enabled"], true);
     assert!(project_root.join(".claude/skills/probe/SKILL.md").is_file());
+    assert!(project_root.join(".agents/skills/probe/SKILL.md").is_file());
     assert_eq!(
         session.call("list_projects", Value::Null)["result"]
             .as_array()

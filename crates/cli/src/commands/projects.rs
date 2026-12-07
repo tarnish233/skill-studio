@@ -2,16 +2,15 @@ use std::fmt::Write as _;
 use std::path::Path;
 
 use serde_json::{json, Value};
-use skill_studio_core::models::group::UntouchedCopy;
-use skill_studio_core::models::project::ProjectBinding;
+use skill_studio_core::models::project::{ProjectBinding, PROJECT_DEPLOYMENT_DIRS};
 use skill_studio_core::models::skill::{LinkMode, LinkReport};
 use skill_studio_service::projects;
-use skill_studio_service::state::ProjectMembers;
+use skill_studio_service::state::{ProjectMembers, ProjectWriteResult};
 
 use super::{retry, Ctx};
 use crate::args::ProjectsCommand;
 use crate::error::CliError;
-use crate::report::{agent_name, agent_names, arg, home, list, Report};
+use crate::report::{agent_names, arg, home, list, Report};
 use crate::resolve;
 use crate::view::{self, Data};
 
@@ -33,8 +32,8 @@ pub fn run(command: &ProjectsCommand, ctx: &Ctx) -> Result<Report, CliError> {
             skills,
             groups,
         } => members(ctx, project, skills, groups, false),
-        ProjectsCommand::Enable { project, agents } => switch(ctx, project, agents, true),
-        ProjectsCommand::Disable { project, agents } => switch(ctx, project, agents, false),
+        ProjectsCommand::Enable { project } => switch(ctx, project, true),
+        ProjectsCommand::Disable { project } => switch(ctx, project, false),
         ProjectsCommand::Apply { project } => apply(ctx, project),
         ProjectsCommand::Delete { project } => delete(ctx, project),
     }
@@ -49,9 +48,10 @@ fn current(project: &ProjectBinding) -> ProjectMembers {
 }
 
 /// 有写入失败的 skill 时整体报错：界面同样把它当作失败
-fn checked(report: LinkReport) -> Result<LinkReport, CliError> {
+fn checked(result: ProjectWriteResult) -> Result<ProjectWriteResult, CliError> {
+    let report = &result.report;
     if report.failed.is_empty() {
-        return Ok(report);
+        return Ok(result);
     }
     let names: Vec<String> = report.failed.iter().map(|f| f.skill_name.clone()).collect();
     let reasons: Vec<String> = report
@@ -60,6 +60,19 @@ fn checked(report: LinkReport) -> Result<LinkReport, CliError> {
         .filter_map(|f| f.message.as_ref().map(|m| format!("{}：{m}", f.skill_name)))
         .collect();
     Err(CliError::failed(format!("部分 skill 写入失败：{}", list(&names))).candidates(reasons))
+}
+
+fn written_dirs(report: &LinkReport) -> Vec<&'static str> {
+    PROJECT_DEPLOYMENT_DIRS
+        .into_iter()
+        .filter_map(|(dir, scope)| {
+            report
+                .success
+                .iter()
+                .any(|r| r.agent_id == scope)
+                .then_some(dir)
+        })
+        .collect()
 }
 
 fn link_mode(mode: LinkMode) -> &'static str {
@@ -101,21 +114,16 @@ fn list_projects(ctx: &Ctx) -> Result<Report, CliError> {
     }
     let mut items = Vec::new();
     for project in &data.config.projects {
-        let enabled = view::project_agents(project);
-        let states = view::project_states(&data, project);
-        let pending = states.iter().any(|s| !s.pending.is_empty());
-        let issues = states.iter().any(|s| !s.issues.is_empty());
+        let state = view::project_state(&data, project);
+        let pending = state.as_ref().is_some_and(|s| !s.pending.is_empty());
+        let issues = state.as_ref().is_some_and(|s| s.issue.is_some());
         let missing = view::project_missing(&data, project);
         let members = view::project_members(&data.config, project).len();
         let mut parts = vec![
             project.name.clone(),
             home(&project.root),
             format!("{members} 个 skill"),
-            if enabled.is_empty() {
-                "未启用".to_string()
-            } else {
-                format!("已启用：{}", agent_names(&enabled))
-            },
+            view::project_status(project).into(),
         ];
         if pending {
             parts.push("有待应用修改".into());
@@ -131,7 +139,8 @@ fn list_projects(ctx: &Ctx) -> Result<Report, CliError> {
         items.push(json!({
             "id": project.id, "name": project.name, "root": project.root,
             "skills": skills, "groups": groups, "members": members,
-            "enabled": enabled, "pending": pending, "issues": issues, "missing": missing,
+            "enabled": project.is_enabled(),
+            "pending": pending, "issues": issues, "missing": missing,
         }));
     }
     Ok(Report::new(text, Value::Array(items)))
@@ -142,8 +151,7 @@ fn show(ctx: &Ctx, input: &str) -> Result<Report, CliError> {
     let data = view::load(&state)?;
     let project = resolve::project(&data.config, input)?;
     let (skills, groups) = names(&data, project);
-    let enabled = view::project_agents(project);
-    let states = view::project_states(&data, project);
+    let deployment = view::project_state(&data, project);
     let missing = view::project_missing(&data, project);
     let members = view::project_members(&data.config, project).len();
 
@@ -174,27 +182,18 @@ fn show(ctx: &Ctx, input: &str) -> Result<Report, CliError> {
     if !missing.is_empty() {
         let _ = write!(text, "\n已缺失：{}", list(&missing));
     }
-    let _ = write!(
-        text,
-        "\n已启用：{}",
-        if enabled.is_empty() {
-            "无".into()
-        } else {
-            agent_names(&enabled)
-        }
-    );
-    for state in &states {
+    let _ = write!(text, "\nSkill 共享：{}", view::project_status(project));
+    if let Some(state) = &deployment {
         if !state.pending.is_empty() {
             let _ = write!(
                 text,
-                "\n有待应用修改：{}（{}）→ skill-studio projects apply {}",
-                agent_name(&state.agent),
-                list(&state.pending),
+                "\n有待应用修改：{} → skill-studio projects apply {}",
+                state.pending.join("、"),
                 arg(&project.name)
             );
         }
-        for issue in &state.issues {
-            let _ = write!(text, "\n需要检查：{} · {issue}", agent_name(&state.agent));
+        if let Some(issue) = &state.issue {
+            let _ = write!(text, "\n需要检查：{issue}");
         }
     }
     let json = json!({
@@ -202,8 +201,7 @@ fn show(ctx: &Ctx, input: &str) -> Result<Report, CliError> {
         "linkMode": project.link_mode,
         "skills": project.skill_ids.iter().map(|id| json!({"id": id, "name": data.skill_name(id)})).collect::<Vec<_>>(),
         "groups": project.group_ids.iter().map(|id| json!({"id": id, "name": data.group(id).map(|g| &g.name)})).collect::<Vec<_>>(),
-        "members": members, "missing": missing, "enabled": enabled,
-        "states": states.iter().map(|s| json!({"agent": s.agent, "pending": s.pending, "issues": s.issues})).collect::<Vec<_>>(),
+        "members": members, "missing": missing, "enabled": project.is_enabled(), "deployment": deployment,
     });
     Ok(Report::new(text, json))
 }
@@ -224,21 +222,27 @@ fn set_mode(ctx: &Ctx, input: &str, mode: LinkMode) -> Result<Report, CliError> 
         }
         let mut members = current(project);
         members.link_mode = mode;
-        let report = checked(projects::save_project(
+        let result = checked(projects::save_project(
             &state,
             project.id.clone(),
             members,
             Some(current(project)),
         )?)?;
+        let reload = result.applied();
         Ok(Report::write(
             format!(
-                "已将项目「{}」的写入方式改为{}，并应用到已启用的 Agent",
+                "已将项目「{}」的写入方式改为{}{}",
                 project.name,
-                link_mode(mode)
+                link_mode(mode),
+                if reload {
+                    "，已同步共享部署"
+                } else {
+                    ""
+                }
             ),
             true,
-            !view::project_agents(project).is_empty(),
-            &report.untouched,
+            reload,
+            &result.report.untouched,
             json!({"project":project.id,"linkMode":mode}),
         ))
     })
@@ -392,17 +396,12 @@ fn members(
     } else {
         format!("（{} 本来就不在项目里）", list(&skipped))
     };
-    let Some(report) = report else {
+    let Some(result) = report else {
         // 成员没变，但部署可能还欠着（上次写入失败后重跑）
         let pending = data
             .config
             .project(&project.id)
-            .map(|project| {
-                view::pending_note(
-                    &view::project_states(&data, project),
-                    &format!("skill-studio projects apply {}", arg(&project.name)),
-                )
-            })
+            .map(|project| view::project_pending_note(&data, project))
             .unwrap_or_default();
         return Ok(Report::write(
             format!(
@@ -415,123 +414,61 @@ fn members(
             json!({ "project": project.name, "skipped": skipped, "missing": missing, "pending": !pending.is_empty() }),
         ));
     };
-    // 保存即写入项目已启用的 Agent（由后端按实际部署确定）
-    let written = state
-        .config()
-        .project(&project.id)
-        .map(view::project_agents)
-        .unwrap_or_default();
+    let written = written_dirs(&result.report);
+    let reload = result.applied();
     let done = if add {
         format!("已为项目「{}」加入 {}", project.name, list(&touched))
     } else {
         format!("已从项目「{}」移出 {}", project.name, list(&touched))
     };
-    let message = if written.is_empty() {
-        format!("{done}{skipped_note}{missing_note}；还没有 Agent 启用这个项目，只保存了成员")
+    let action = if reload {
+        "，已同步共享部署"
     } else {
-        format!(
-            "{done}{skipped_note}{missing_note}，并写入 {}",
-            agent_names(&written)
-        )
+        "；还未启用共享，只保存了成员"
     };
     Ok(Report::write(
-        message,
+        format!("{done}{skipped_note}{missing_note}{action}"),
         true,
-        !written.is_empty(),
-        &report.untouched,
+        reload,
+        &result.report.untouched,
         json!({ "project": project.name, "members": touched, "skipped": skipped, "missing": missing, "written": written }),
     ))
 }
 
-fn switch(ctx: &Ctx, input: &str, agents: &[String], enable: bool) -> Result<Report, CliError> {
-    let agents = resolve::agents(agents)?;
+fn switch(ctx: &Ctx, input: &str, enable: bool) -> Result<Report, CliError> {
     let state = ctx.writer()?;
     let project = resolve::project(&state.config(), input)?.clone();
-    let verb = if enable { "启用" } else { "停用" };
-    let mut changed: Vec<String> = Vec::new();
-    let mut unchanged: Vec<String> = Vec::new();
-    let mut untouched: Vec<UntouchedCopy> = Vec::new();
-    for agent in agents {
-        let config = state.config().clone();
-        let latest = config
-            .project(&project.id)
-            .cloned()
-            .unwrap_or_else(|| project.clone());
-        if enable {
-            if config.settings.disabled_agents.iter().any(|a| a == agent) {
-                return Err(CliError::failed(format!(
-                    "{} 已退出管理，请先在 Skill Studio 设置里开启它的管理",
-                    agent_name(agent)
-                )));
-            }
-            if view::project_members(&config, &latest).is_empty() {
-                return Err(
-                    CliError::failed(format!("项目「{}」还没有选择 skill", project.name)).hint(
-                        format!(
-                            "skill-studio projects add {} --skills a,b --groups <分组>",
-                            arg(&project.name)
-                        ),
-                    ),
-                );
-            }
-        }
-        if view::project_agents(&latest).iter().any(|a| a == agent) == enable {
-            unchanged.push(agent.to_string());
-            continue;
-        }
-        let report =
-            projects::set_project_agent(&state, project.id.clone(), agent.to_string(), enable)
-                .map_err(|error| {
-                    let done = if changed.is_empty() {
-                        String::new()
-                    } else {
-                        format!("已为 {} {verb}；", agent_names(&changed))
-                    };
-                    CliError::from(error).context(format!(
-                        "{done}为 {} {verb}项目「{}」时失败",
-                        agent_name(agent),
-                        project.name
-                    ))
-                })?;
-        untouched.extend(checked(report)?.untouched);
-        changed.push(agent.to_string());
-    }
-    // 项目没变，但部署可能还欠着（上次写入失败后重跑）：说清楚，别只回「没有变化」
-    let pending = if changed.is_empty() {
+    let result = checked(projects::set_project_enabled(
+        &state,
+        project.id.clone(),
+        enable,
+    )?)?;
+    let changed = result.changed();
+    let pending = if !changed && result.enabled {
         let data = view::load(&state)?;
         data.config
             .project(&project.id)
-            .map(|stored| {
-                view::pending_note(
-                    &view::project_states(&data, stored),
-                    &format!("skill-studio projects apply {}", arg(&project.name)),
-                )
-            })
+            .map(|latest| view::project_pending_note(&data, latest))
             .unwrap_or_default()
     } else {
         String::new()
     };
-    let mut message = if changed.is_empty() {
-        format!("项目「{}」没有变化{pending}", project.name)
-    } else {
+    let message = if changed {
         format!(
-            "已为 {} {verb}项目「{}」",
-            agent_names(&changed),
+            "已{}项目「{}」的共享 Skill",
+            if result.enabled { "启用" } else { "停用" },
             project.name
         )
+    } else {
+        format!("项目「{}」没有变化{pending}", project.name)
     };
-    if !unchanged.is_empty() {
-        let _ = write!(message, "（{} 上原本就已{verb}）", agent_names(&unchanged));
-    }
     Ok(Report::write(
         message,
-        !changed.is_empty(),
-        true,
-        &untouched,
+        changed,
+        result.applied(),
+        &result.report.untouched,
         json!({
-            "project": project.name,
-            "agents": changed,
-            "unchanged": unchanged,
+            "project": project.name, "enabled": result.enabled, "written": written_dirs(&result.report),
             "pending": !pending.is_empty(),
         }),
     ))
@@ -540,48 +477,34 @@ fn switch(ctx: &Ctx, input: &str, agents: &[String], enable: bool) -> Result<Rep
 fn apply(ctx: &Ctx, input: &str) -> Result<Report, CliError> {
     let state = ctx.writer()?;
     let project = resolve::project(&state.config(), input)?.clone();
-    let agents = view::project_agents(&project);
-    if agents.is_empty() {
+    let result = checked(projects::reapply_project(&state, project.id.clone())?)?;
+    if !result.applied() {
         return Ok(Report::write(
-            format!(
-                "项目「{}」还没有启用任何 Agent，没有可应用的修改",
-                project.name
-            ),
+            format!("项目「{}」还没有启用 Skill，没有可应用的修改", project.name),
             false,
             false,
             &[],
             json!({ "project": project.name, "written": [] }),
         ));
     }
-    let report = checked(projects::reapply_project(&state, project.id.clone())?)?;
     Ok(Report::write(
-        format!(
-            "已按最新成员重新写入 {}（项目「{}」）",
-            agent_names(&agents),
-            project.name
-        ),
-        true,
-        true,
-        &report.untouched,
-        json!({ "project": project.name, "written": agents }),
+        format!("已应用项目「{}」的共享 Skill", project.name),
+        result.changed(),
+        result.applied(),
+        &result.report.untouched,
+        json!({ "project": project.name, "written": written_dirs(&result.report) }),
     ))
 }
 
 fn delete(ctx: &Ctx, input: &str) -> Result<Report, CliError> {
     let state = ctx.writer()?;
     let project = resolve::project(&state.config(), input)?.clone();
-    let agents = view::project_agents(&project);
-    if !agents.is_empty() {
-        return Err(CliError::failed(format!(
-            "项目「{}」正在 {} 上使用，请先停用",
-            project.name,
-            agent_names(&agents)
-        ))
-        .hint(format!(
-            "skill-studio projects disable {} --agent {}",
-            arg(&project.name),
-            agents.join(",")
-        )));
+    if project.is_enabled() {
+        return Err(
+            CliError::failed(format!("项目「{}」还有 Skill 部署，请先停用", project.name)).hint(
+                format!("skill-studio projects disable {}", arg(&project.name)),
+            ),
+        );
     }
     // 项目的 MCP 还写在哪些 Agent 的配置里：项目没了就再也没有地方停用，先停用
     // （MCP 管理关闭时接入已还原，删除项目时一并清掉记录即可）

@@ -351,32 +351,6 @@ impl Studio {
                 }
                 removals.push(target.clone());
             }
-        }
-        if leaving {
-            for project in &config.projects {
-                let Some(root) = agent.project_root(&project.root) else {
-                    continue;
-                };
-                for entry in &project.managed_entries {
-                    if entry.target_path.parent() != Some(root.as_path()) {
-                        continue;
-                    }
-                    linker::ensure_distinct_roots(&root, &roots)?;
-                    if entry.target_path.symlink_metadata().is_ok() {
-                        use crate::models::skill::LinkStatus::*;
-                        if !matches!(
-                            linker::link_status(&entry.source_path, &entry.target_path),
-                            Linked | Copied | CopyStale
-                        ) {
-                            return Err(Error::invalid(format!(
-                                "项目副本已修改，无法退出管理：{}",
-                                entry.target_path.display()
-                            )));
-                        }
-                        removals.push(entry.target_path.clone());
-                    }
-                }
-            }
             removals.sort();
             removals.dedup();
         }
@@ -501,13 +475,6 @@ impl Studio {
             if leaving {
                 for target in &removals {
                     tx.reserve(target)?;
-                }
-                for project in &mut next.projects {
-                    if let Some(root) = agent.project_root(&project.root) {
-                        project
-                            .managed_entries
-                            .retain(|e| e.target_path.parent() != Some(root.as_path()));
-                    }
                 }
                 for regs in next.registrations.values_mut() {
                     regs.remove(agent_id);

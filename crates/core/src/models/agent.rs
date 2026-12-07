@@ -55,10 +55,7 @@ pub struct AgentDescriptor {
     pub shared_home_env: Option<&'static str>,
     /// 全局 skill 根，可以多个。**第一个是写入目标**，其余只参与扫描。
     pub global_roots: &'static [SkillRoot],
-    /// 项目级 skill 目录（相对项目根）。`None` = 该 agent 不支持项目级。
-    ///
-    /// 必须是显式白名单：全局有 `config_dir/skills` 约定，**不代表**该工具支持
-    /// 项目级 skill。逐个实机验证后才填。
+    /// Agent 原生的项目 Skill 发现目录（共享根另由项目层定义）。
     pub project_skill_dir: Option<&'static str>,
     /// CLI 命令名，用于 `--version` 探测
     pub cli_command: &'static str,
@@ -156,7 +153,6 @@ impl AgentDescriptor {
             .flatten()
     }
 
-    /// 该项目下这个 agent 的 skill 目录。不支持项目级时返回 `None`。
     pub fn project_root(&self, project_root: &std::path::Path) -> Option<PathBuf> {
         self.project_skill_dir.map(|rel| project_root.join(rel))
     }
@@ -189,34 +185,6 @@ impl AgentDescriptor {
         } else {
             paths::env_dir_override(var)
         }
-    }
-
-    /// Harness only discovers the nearest Git ancestor, not an arbitrary monorepo subdirectory.
-    /// Validate writes without changing the selected project or redirecting them outside it.
-    pub fn validate_project_root(&self, root: &std::path::Path) -> crate::error::Result<()> {
-        if self.id != "deepseek-harness" {
-            return Ok(());
-        }
-        let root = root
-            .canonicalize()
-            .map_err(|e| crate::error::Error::io(root, e))?;
-        for ancestor in root.ancestors() {
-            let marker = ancestor.join(".git");
-            match std::fs::metadata(&marker) {
-                Ok(_) => {
-                    if ancestor != root {
-                        return Err(crate::error::Error::invalid(format!(
-                            "DeepSeek Harness 的项目根是 {}；请选择该仓库根目录，不能把 Skill 写入其子项目目录",
-                            ancestor.display()
-                        )));
-                    }
-                    break;
-                }
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                Err(e) => return Err(crate::error::Error::io(&marker, e)),
-            }
-        }
-        Ok(())
     }
 
     pub fn is_reserved_dir(&self, name: &str) -> bool {
@@ -275,7 +243,7 @@ const CLAUDE_CODE: AgentDescriptor = AgentDescriptor {
         follows_config_dir: true,
         shared: false,
     }],
-    project_skill_dir: Some(".claude/skills"),
+    project_skill_dir: Some(super::project::CLAUDE_SKILL_DIR),
     cli_command: "claude",
     toggle: ToggleMechanism::ClaudeSettingsJson,
     reserved_dir_names: &["synced"],
@@ -283,13 +251,8 @@ const CLAUDE_CODE: AgentDescriptor = AgentDescriptor {
 
 /// Codex。
 ///
-/// 路径来自源码 `codex-rs/ext/skills/src/host_roots.rs`（权威）：
-/// `AGENTS_DIR_NAME = ".agents"`、`SKILLS_DIR_NAME = "skills"`，User scope
-/// **同时**包含 `$CODEX_HOME/skills` 和 `~/.agents/skills` 两个根；
-/// Repo scope 是 `.agents/skills`，逐级向上探测祖先目录。
-/// 官方文档确认支持并跟随符号链接。
-///
-/// 注意：市面上不少同类工具把项目级写成 `.codex/skills`，是错的。
+/// `codex-rs/ext/skills/src/host_roots.rs` 同时加载项目配置层的
+/// `.codex/skills` 和共享的 `.agents/skills`；继续识别这两处已有的文件。
 const CODEX: AgentDescriptor = AgentDescriptor {
     id: "codex",
     display_name: "Codex",
@@ -311,7 +274,7 @@ const CODEX: AgentDescriptor = AgentDescriptor {
             shared: true,
         },
     ],
-    project_skill_dir: Some(".agents/skills"),
+    project_skill_dir: Some(".codex/skills"),
     cli_command: "codex",
     toggle: ToggleMechanism::CodexConfigToml,
     reserved_dir_names: &[],
@@ -465,7 +428,7 @@ pub struct AgentInfo {
     pub config_dir: PathBuf,
     pub global_skill_dirs: Vec<PathBuf>,
     pub supports_project_skills: bool,
-    /// 相对项目根的写入目录；旧远程后端可缺省。
+    /// Agent 的原生项目 Skill 路径（不是 Studio 的共享写入目标）；旧后端可缺省。
     #[serde(default)]
     pub project_skill_dir: Option<String>,
     pub supports_native_toggle: bool,
@@ -624,10 +587,10 @@ mod tests {
                 .unwrap(),
             root.join(".claude/skills")
         );
-        // Codex 项目级是 .agents/skills，不是 .codex/skills
+        let codex = find_agent("codex").unwrap();
         assert_eq!(
-            find_agent("codex").unwrap().project_root(root).unwrap(),
-            root.join(".agents/skills")
+            codex.project_root(root).unwrap(),
+            root.join(".codex/skills")
         );
     }
 

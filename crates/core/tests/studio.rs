@@ -246,7 +246,7 @@ fn unregister_only_removes_requested_skills_and_spares_foreign() {
 
 #[test]
 #[serial]
-fn project_binding_writes_copies_to_both_agents() {
+fn project_binding_writes_copies_to_shared_and_claude_paths() {
     let env = Env::new();
     env.write_simple_skill(&env.claude_skills(), "lint-rules");
     let project_root = env.path().join("work/webapp");
@@ -257,18 +257,18 @@ fn project_binding_writes_copies_to_both_agents() {
     let id = studio.scan_skills(&config).unwrap()[0].skill.id.clone();
 
     let mut project = ProjectBinding::new("p1".into(), "webapp".into(), project_root.clone());
-    project.agent_ids = vec!["claude-code".into(), "codex".into()];
     project.skill_ids = vec![id];
     config.projects.push(project);
 
-    let report = studio.apply_project(&mut config, "p1").unwrap();
+    let report = studio.set_project_enabled(&mut config, "p1", true).unwrap();
     assert!(report.is_all_ok(), "{report:?}");
 
-    // Claude 用 .claude/skills，Codex 用 .agents/skills（不是 .codex/skills）
     let claude_dest = project_root.join(".claude/skills/lint-rules");
-    let codex_dest = project_root.join(".agents/skills/lint-rules");
-    assert!(claude_dest.join("SKILL.md").is_file());
-    assert!(codex_dest.join("SKILL.md").is_file());
+    let shared_dest = project_root.join(".agents/skills/lint-rules");
+    assert_eq!(
+        std::fs::read(claude_dest.join("SKILL.md")).unwrap(),
+        std::fs::read(shared_dest.join("SKILL.md")).unwrap()
+    );
 
     // 项目级默认 Copy：必须是真文件而不是 symlink，否则进 git 就是死链
     assert!(!claude_dest
@@ -307,14 +307,16 @@ fn project_expands_bound_groups() {
     config.groups.push(group);
 
     let mut project = ProjectBinding::new("p1".into(), "api".into(), project_root.clone());
-    project.agent_ids = vec!["claude-code".into()];
     project.group_ids = vec!["g1".into()];
     config.projects.push(project);
 
-    let report = studio.apply_project(&mut config, "p1").unwrap();
-    assert_eq!(report.success.len(), 2, "分组应被展开");
-    assert!(project_root.join(".claude/skills/a").exists());
-    assert!(project_root.join(".claude/skills/b").exists());
+    let report = studio.set_project_enabled(&mut config, "p1", true).unwrap();
+    assert_eq!(report.success.len(), 4, "两个分组成员各有两个入口");
+    for dir in [".agents/skills", ".claude/skills"] {
+        for name in ["a", "b"] {
+            assert!(project_root.join(dir).join(name).join("SKILL.md").is_file());
+        }
+    }
 }
 
 #[test]

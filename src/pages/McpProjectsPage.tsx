@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { usePageReset } from "@/components/common/PageReset";
+import { useTarget } from "@/components/targets/TargetProvider";
 import { useQuery } from "@tanstack/react-query";
 import { FolderOpen } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -53,6 +54,7 @@ import { sameMembers } from "@/lib/utils";
 import {
   PROJECT_BOARD_LABELS,
   PROJECT_CARD_LABELS,
+  PROJECT_HELPER_UPDATE,
   PROJECT_REMOVAL,
 } from "@/components/projects/projectLabels";
 import type { ProjectBinding } from "@/types";
@@ -83,6 +85,7 @@ export function McpProjectsPage() {
  */
 function McpProjectsContent() {
   const requestNavigation = useNavigationGuard();
+  const remoteTarget = useTarget().id !== "local";
   const projectsQuery = useProjects();
   const projects = useMemo(
     () => projectsQuery.data ?? [],
@@ -384,8 +387,9 @@ function McpProjectsContent() {
           {visible.map((p) => {
             const ids = members(p);
             const state = cardState(p);
-            const skillsActive = !!p.deployments?.length;
-            const locked = state.used || skillsActive;
+            const skillStateUnknown =
+              remoteTarget && p.deployment === undefined;
+            const locked = skillStateUnknown || state.used || !!p.deployment;
             const others = unmanaged(p).length;
             return (
               <GroupCard
@@ -420,14 +424,14 @@ function McpProjectsContent() {
                     <FolderOpen className="h-4 w-4" />
                   </Button>
                 }
-                removal={
-                  locked && !state.used
-                    ? {
-                        ...PROJECT_REMOVAL,
-                        blocked: "请先在 Skill 项目里停用所有 Agent",
-                      }
-                    : PROJECT_REMOVAL
-                }
+                removal={{
+                  ...PROJECT_REMOVAL,
+                  blocked: skillStateUnknown
+                    ? PROJECT_HELPER_UPDATE
+                    : state.used
+                      ? PROJECT_REMOVAL.blocked
+                      : "请先停用该项目的 Skill",
+                }}
                 state={{ ...state, used: locked }}
                 viewAgent={
                   viewAgent && {

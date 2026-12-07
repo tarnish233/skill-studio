@@ -9,7 +9,10 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::error::{Error, Result};
-use crate::models::agent::AgentDescriptor;
+use crate::models::{
+    agent::AgentDescriptor,
+    project::{scan_roots, ProjectScanRoot},
+};
 
 /// 复制模式的元数据边车文件名。
 ///
@@ -391,6 +394,18 @@ pub fn classify_entry(path: &Path) -> EntryKind {
 
 /// 扫描一个全局 / 项目 skill 根目录。根目录不存在时返回空列表，不报错。
 pub fn scan_root(root: &Path, agent: &AgentDescriptor) -> Result<Vec<ScannedEntry>> {
+    scan_named_root(root, agent.id, Some(agent))
+}
+
+pub(super) fn scan_project_root(root: &ProjectScanRoot) -> Result<Vec<ScannedEntry>> {
+    scan_named_root(&root.path, root.source(), root.agent)
+}
+
+fn scan_named_root(
+    root: &Path,
+    source: &str,
+    agent: Option<&AgentDescriptor>,
+) -> Result<Vec<ScannedEntry>> {
     #[cfg(all(test, unix))]
     SCAN_COUNTS.with(|counts| {
         let (roots, hashes) = counts.get();
@@ -410,8 +425,8 @@ pub fn scan_root(root: &Path, agent: &AgentDescriptor) -> Result<Vec<ScannedEntr
             continue;
         }
         // Claude Code 的 `synced` 是 claude.ai 同步专用保留名，必须跳过
-        if agent.is_reserved_dir(&name) {
-            log::debug!("跳过保留目录 {name}（{} 专用）", agent.id);
+        if agent.is_some_and(|a| a.is_reserved_dir(&name)) {
+            log::debug!("跳过保留目录 {name}（{source} 专用）");
             continue;
         }
         let path = entry.path();
@@ -434,7 +449,7 @@ pub fn scan_root(root: &Path, agent: &AgentDescriptor) -> Result<Vec<ScannedEntr
             name,
             path,
             root: root.to_path_buf(),
-            agent_id: agent.id.to_string(),
+            agent_id: source.into(),
             kind,
             frontmatter,
         });
@@ -446,10 +461,8 @@ pub fn scan_root(root: &Path, agent: &AgentDescriptor) -> Result<Vec<ScannedEntr
 /// Read project-local installations without adopting them or changing bindings.
 pub fn scan_project(root: &Path) -> Result<Vec<ScannedEntry>> {
     let mut entries = Vec::new();
-    for agent in crate::models::agent::AGENTS {
-        if let Some(dir) = agent.project_root(root) {
-            entries.extend(scan_root(&dir, agent)?);
-        }
+    for root in scan_roots(root) {
+        entries.extend(scan_project_root(&root)?);
     }
     entries.sort_by(|a, b| a.name.cmp(&b.name).then(a.path.cmp(&b.path)));
     Ok(entries)

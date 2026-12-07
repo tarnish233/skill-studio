@@ -312,10 +312,12 @@ fn release_updates_project_references_without_overwriting_project_edits() {
     let root = env.path().join("project");
     fs::create_dir(&root).unwrap();
     let mut project = ProjectBinding::new("p".into(), "project".into(), root.clone());
-    project.agent_ids.push("claude-code".into());
     project.skill_ids.push(id.clone());
     c.projects.push(project);
-    assert!(studio.apply_project(&mut c, "p").unwrap().is_all_ok());
+    assert!(studio
+        .set_project_enabled(&mut c, "p", true)
+        .unwrap()
+        .is_all_ok());
     let dest = root.join(".claude/skills/project-skill");
     let baseline = scanner::read_copy_sidecar(&dest).unwrap().source_hash;
     let adopted = studio.adopt_to_hub(&mut c, &id).unwrap();

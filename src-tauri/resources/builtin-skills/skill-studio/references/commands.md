@@ -14,7 +14,7 @@ Skill Studio 命令行：管理 Skill 与 MCP 的 Hub、分组与项目，以及
   agents    列出 Agent：是否安装、是否在管理中、skill 目录
   skills    Skill Hub：查看、搜索、安装、导入、托管与移出、文件删除
   groups    分组：一组 skill，可为每个 Agent 单独启用，多个分组可以叠加
-  projects  项目：把 skill 和分组写进项目目录，按 Agent 启用
+  projects  项目：在项目目录统一启用共享 Skill
   mcp       MCP：Hub 里的 MCP、MCP 分组与项目里的 MCP
   plugins   Plugin Hub：本机原生插件、只读组件与原生生命周期管理
   settings  设置：查看与修改管理策略、目录和备份保留份数
@@ -388,22 +388,22 @@ Skill Hub：查看、搜索、安装、导入、托管与移出、文件删除
 
 ## skill-studio projects
 
-项目：把 skill 和分组写进项目目录，按 Agent 启用
+项目：在项目目录统一启用共享 Skill
 
 用法：skill-studio projects [选项] <命令>
 
 命令：
   skills     项目已有 skill：列出、单项启停、收录与删除
-  set        修改项目写入方式，并应用到已启用的 Agent
+  set        修改项目写入方式；若已启用共享则同步写入
   gitignore  把 Skill Studio 的本机溯源/事务文件写进项目 .gitignore
   list       列出项目
-  show       查看一个项目：成员、在哪些 Agent 上启用、需要检查的问题
+  show       查看项目成员、共享状态及需要检查的问题
   create     添加项目
-  add        加入成员，并写入项目已启用的 Agent
-  remove     移出成员，并写入项目已启用的 Agent
-  enable     为 Agent 启用项目：把成员写进项目里这个 Agent 的 skill 目录
-  disable    为 Agent 停用项目：撤回写进项目目录的 skill
-  apply      应用修改：按最新成员重新写入项目已启用的 Agent
+  add        加入成员；若已启用共享则同步写入
+  remove     移出成员；若已启用共享则同步写入
+  enable     启用共享：写入 .agents/skills 与 Claude Code 的兼容目录
+  disable    停用项目 Skill：只撤下 Studio 部署且未修改的文件
+  apply      应用修改：按最新成员重新写入共享 Skill
   delete     移除项目（需要 --yes）：只删记录，项目目录里的文件不动
 
 选项：
@@ -505,7 +505,7 @@ Skill Hub：查看、搜索、安装、导入、托管与移出、文件删除
 
 ## skill-studio projects set
 
-修改项目写入方式，并应用到已启用的 Agent
+修改项目写入方式；若已启用共享则同步写入
 
 用法：skill-studio projects set [选项] --link-mode <LINK_MODE> <项目>
 
@@ -545,7 +545,7 @@ Skill Hub：查看、搜索、安装、导入、托管与移出、文件删除
 
 ## skill-studio projects show
 
-查看一个项目：成员、在哪些 Agent 上启用、需要检查的问题
+查看项目成员、共享状态及需要检查的问题
 
 用法：skill-studio projects show [选项] <项目>
 
@@ -574,7 +574,7 @@ Skill Hub：查看、搜索、安装、导入、托管与移出、文件删除
 
 ## skill-studio projects add
 
-加入成员，并写入项目已启用的 Agent
+加入成员；若已启用共享则同步写入
 
 用法：skill-studio projects add [选项] <项目>
 
@@ -590,7 +590,7 @@ Skill Hub：查看、搜索、安装、导入、托管与移出、文件删除
 
 ## skill-studio projects remove
 
-移出成员，并写入项目已启用的 Agent
+移出成员；若已启用共享则同步写入
 
 用法：skill-studio projects remove [选项] <项目>
 
@@ -606,37 +606,35 @@ Skill Hub：查看、搜索、安装、导入、托管与移出、文件删除
 
 ## skill-studio projects enable
 
-为 Agent 启用项目：把成员写进项目里这个 Agent 的 skill 目录
+启用共享：写入 .agents/skills 与 Claude Code 的兼容目录
 
-用法：skill-studio projects enable [选项] --agent <Agent> <项目>
+用法：skill-studio projects enable [选项] <项目>
 
 参数：
   <项目>  项目名称、ID 或目录（「.」表示当前目录所在的项目）
 
 选项：
-  -a, --agent <Agent>  Agent，可重复或用逗号分隔
-      --json           输出 JSON，给脚本和 Agent 解析
-  -y, --yes            确认删除这类不可撤销的操作
-  -h, --help           显示帮助
+      --json  输出 JSON，给脚本和 Agent 解析
+  -y, --yes   确认删除这类不可撤销的操作
+  -h, --help  显示帮助
 
 ## skill-studio projects disable
 
-为 Agent 停用项目：撤回写进项目目录的 skill
+停用项目 Skill：只撤下 Studio 部署且未修改的文件
 
-用法：skill-studio projects disable [选项] --agent <Agent> <项目>
+用法：skill-studio projects disable [选项] <项目>
 
 参数：
   <项目>  项目名称、ID 或目录（「.」表示当前目录所在的项目）
 
 选项：
-  -a, --agent <Agent>  Agent，可重复或用逗号分隔
-      --json           输出 JSON，给脚本和 Agent 解析
-  -y, --yes            确认删除这类不可撤销的操作
-  -h, --help           显示帮助
+      --json  输出 JSON，给脚本和 Agent 解析
+  -y, --yes   确认删除这类不可撤销的操作
+  -h, --help  显示帮助
 
 ## skill-studio projects apply
 
-应用修改：按最新成员重新写入项目已启用的 Agent
+应用修改：按最新成员重新写入共享 Skill
 
 用法：skill-studio projects apply [选项] <项目>
 

@@ -84,56 +84,57 @@ const skillBoard: Board = {
         id: "p1",
         name: "webapp",
         root: "/work/webapp",
-        agentIds: ["claude-code"],
         skillIds: o.none ? [] : ["s1"],
         groupIds: o.none ? [] : ["g1"],
-        deployments: [
-          {
-            agentId: "claude-code",
-            skillIds: o.changed ? ["s1"] : ["s1", "s2"],
-            stale: false,
-            issue: o.issue ? "pdf-tools 的副本已被修改" : null,
-          },
-        ],
+        deployment: {
+          skillIds: o.changed ? ["s1"] : ["s1", "s2"],
+          stale: false,
+          issue: o.issue ? "pdf-tools 的副本已被修改" : null,
+        },
       }),
       makeProject({ id: "p2", name: "note", root: "/work/note" }),
     ];
     if (o.empty) projects = [];
     handlers.set("list_projects", () => listed(o.list, projects));
-    // 与后端一致：写入哪些 Agent 按当时的部署算，成员按当时保存的
-    const deploy = (p: ProjectBinding, agentIds: string[]) => ({
+    const deploy = (p: ProjectBinding, enabled: boolean): ProjectBinding => ({
       ...p,
-      deployments: agentIds.map((agentId) => ({
-        agentId,
-        skillIds: ["s1", "s2"],
-        stale: false,
-        issue: null,
-      })),
+      deployment: enabled
+        ? {
+            skillIds: [
+              ...p.skillIds,
+              ...(p.groupIds.includes("g1") ? ["s2"] : []),
+            ],
+            stale: false,
+          }
+        : null,
     });
-    const deployed = (p: ProjectBinding) =>
-      (p.deployments ?? []).map((d) => d.agentId);
     const update = (
       id: string,
       change: (p: ProjectBinding) => ProjectBinding,
+      effect: "none" | "saved" | "deployed",
     ) => {
       projects = projects.map((p) => (p.id === id ? change(p) : p));
-      return { success: [], failed: [] };
+      return {
+        success: [],
+        failed: [],
+        effect,
+        enabled: !!projects.find((p) => p.id === id)?.deployment,
+      };
     };
-    handlers.set("set_project_agent", ({ projectId, agentId, enabled }) =>
-      update(projectId, (p) =>
-        deploy(
-          p,
-          enabled
-            ? [...deployed(p), agentId]
-            : deployed(p).filter((a) => a !== agentId),
-        ),
-      ),
+    handlers.set("set_project_enabled", ({ projectId, enabled }) =>
+      update(projectId, (p) => deploy(p, enabled), "deployed"),
     );
     handlers.set("reapply_project", ({ projectId }) =>
-      update(projectId, (p) => deploy(p, deployed(p))),
+      update(projectId, (p) => deploy(p, !!p.deployment), "deployed"),
     );
     handlers.set("save_project", ({ projectId, members }) =>
-      update(projectId, (p) => deploy({ ...p, ...members }, deployed(p))),
+      update(
+        projectId,
+        (p) => deploy({ ...p, ...members }, !!p.deployment),
+        projects.some((p) => p.id === projectId && p.deployment)
+          ? "deployed"
+          : "saved",
+      ),
     );
     handlers.set("delete_project", ({ projectId }) => {
       projects = projects.filter((p) => p.id !== projectId);
@@ -163,20 +164,17 @@ const skillBoard: Board = {
     );
   },
   render: () => renderWithProviders(<ProjectsPage />),
-  // 启停只传这个项目和 Agent，应用修改只传项目：其余由后端按最新状态计算
+  // 启停和应用修改都只针对整项目。
   writes: () =>
     calls
       .filter((c) =>
-        [
-          "set_project_agent",
-          "reapply_project",
-          "save_project",
-          "apply_project",
-        ].includes(c.command),
+        ["set_project_enabled", "reapply_project", "save_project"].includes(
+          c.command,
+        ),
       )
       .map((c) => c.args),
-  enableCodex: { projectId: "p1", agentId: "codex", enabled: true },
-  stopClaude: { projectId: "p1", agentId: "claude-code", enabled: false },
+  enableCodex: { projectId: "p1", enabled: true },
+  stopClaude: { projectId: "p1", enabled: false },
   reapplyClaude: { projectId: "p1" },
   issue: "pdf-tools 的副本已被修改",
   extra: "yuque",
@@ -221,9 +219,9 @@ const mcpBoard: Board = {
         id: "p2",
         name: "note",
         root: "/work/note",
-        deployments: o.otherSide
-          ? [{ agentId: "codex", skillIds: ["s"], stale: false, issue: null }]
-          : [],
+        deployment: o.otherSide
+          ? { skillIds: ["s"], stale: false, issue: null }
+          : null,
       }),
     ];
     if (o.empty) projects = [];
@@ -301,13 +299,14 @@ const mcpBoard: Board = {
     expected: { entryIds: ["hf"], groupIds: ["g1"], claudeLocal: false },
   },
   reload: "请在 Agent 中重新加载 MCP",
-  otherSide: "请先在 Skill 项目里停用所有 Agent",
+  otherSide: "请先停用该项目的 Skill",
 };
 
 const card = (name: string) =>
   screen.getByRole("button", { name: `编辑 ${name}` });
 
 describe.each([skillBoard, mcpBoard])("$name 项目页", (board) => {
+  const mcpMode = board.name === "MCP";
   const spy = (method: "success" | "error" | "warning") =>
     vi.spyOn(toast, method);
   let success: ReturnType<typeof spy>;
@@ -374,40 +373,54 @@ describe.each([skillBoard, mcpBoard])("$name 项目页", (board) => {
     expect(alert).toHaveTextContent("磁盘不可读");
   });
 
-  it("每个 Agent 一个图标：只为点的那个 Agent 写入或撤回", async () => {
+  it("按当前部署范围启用和停用", async () => {
     await open();
-    expect(within(card("webapp")).getByText("使用中")).toBeVisible();
-    fireEvent.click(
-      within(card("webapp")).getByRole("button", {
-        name: "为 Codex 启用「webapp」",
-      }),
-    );
-    await waitFor(() => expect(board.writes()).toEqual([board.enableCodex]));
-    await waitFor(() => expect(success).toHaveBeenCalledTimes(1));
-    expect(String(success.mock.calls[0][0])).toBe(
-      `项目已启用，${board.reload}`,
-    );
-    fireEvent.click(
-      within(card("webapp")).getByRole("button", {
-        name: "为 Claude Code 停用「webapp」",
-      }),
-    );
-    await waitFor(() =>
-      expect(board.writes()).toEqual([board.enableCodex, board.stopClaude]),
-    );
+    const row = () => within(card("webapp"));
+    expect(row().getByText("使用中")).toBeVisible();
+    if (mcpMode) {
+      fireEvent.click(
+        row().getByRole("button", { name: "为 Codex 启用「webapp」" }),
+      );
+      await waitFor(() => expect(board.writes()).toEqual([board.enableCodex]));
+      await waitFor(() =>
+        expect(success).toHaveBeenCalledWith(`项目已启用，${board.reload}`),
+      );
+      fireEvent.click(
+        row().getByRole("button", { name: "为 Claude Code 停用「webapp」" }),
+      );
+      await waitFor(() =>
+        expect(board.writes()).toEqual([board.enableCodex, board.stopClaude]),
+      );
+    } else {
+      fireEvent.click(row().getByRole("button", { name: "停用「webapp」" }));
+      await waitFor(() => expect(board.writes()).toEqual([board.stopClaude]));
+      const enable = await row().findByRole("button", {
+        name: "启用「webapp」",
+      });
+      await waitFor(() => expect(enable).toBeEnabled());
+      fireEvent.click(enable);
+      await waitFor(() =>
+        expect(board.writes()).toEqual([board.stopClaude, board.enableCodex]),
+      );
+    }
   });
 
   it("没有成员的项目不能启用，并说明原因", async () => {
     await open();
-    const icon = within(card("note")).getByRole("button", {
-      name: "为 Codex 启用「note」",
+    const button = within(card("note")).getByRole("button", {
+      name: mcpMode ? "为 Codex 启用「note」" : "启用「note」",
     });
-    expect(icon).toHaveAttribute("aria-disabled", "true");
-    fireEvent.focus(icon);
-    expect(await screen.findByRole("tooltip")).toHaveTextContent(
-      `项目还没有选择 ${board.noun}`,
-    );
-    fireEvent.click(icon);
+    if (mcpMode) {
+      expect(button).toHaveAttribute("aria-disabled", "true");
+      fireEvent.focus(button);
+      expect(await screen.findByRole("tooltip")).toHaveTextContent(
+        `项目还没有选择 ${board.noun}`,
+      );
+    } else {
+      expect(button).toBeDisabled();
+      expect(button).toHaveAttribute("title", "项目还没有选择 skill");
+    }
+    fireEvent.click(button);
     expect(board.writes()).toEqual([]);
   });
 
@@ -425,17 +438,20 @@ describe.each([skillBoard, mcpBoard])("$name 项目页", (board) => {
   it("部署被外部改过：「需要检查」写明原因", async () => {
     await open({ issue: true });
     const badge = within(card("webapp")).getByText("需要检查");
-    expect(badge.getAttribute("title")).toContain("Claude Code");
+    if (mcpMode) expect(badge.getAttribute("title")).toContain("Claude Code");
     expect(badge.getAttribute("title")).toContain(board.issue);
   });
 
-  it("有 Agent 启用的项目不能移除；空闲的项目确认后移除", async () => {
+  it("已有部署的项目不能移除；空闲的项目确认后移除", async () => {
     await open();
     const busy = within(card("webapp")).getByRole("button", {
       name: "移除 webapp",
     });
     expect(busy).toBeDisabled();
-    expect(busy).toHaveAttribute("title", "请先停用所有 Agent");
+    expect(busy).toHaveAttribute(
+      "title",
+      mcpMode ? "请先停用所有 Agent" : "请先停用项目 Skill",
+    );
     fireEvent.click(
       within(card("note")).getByRole("button", { name: "移除 note" }),
     );
@@ -468,74 +484,119 @@ describe.each([skillBoard, mcpBoard])("$name 项目页", (board) => {
     ).toHaveAttribute("title", board.otherSide);
   });
 
-  it("按 Agent 查看：卡片只留这个 Agent 的启用 / 停用", async () => {
-    await open();
-    fireEvent.click(
-      within(screen.getByRole("group", { name: "按 Agent 查看" })).getByRole(
-        "button",
-        { name: "Codex 0" },
-      ),
-    );
-    const button = within(card("webapp")).getByRole("button", {
-      name: "为 Codex 启用「webapp」",
+  if (mcpMode)
+    it("按 Agent 查看：卡片只留这个 Agent 的启用 / 停用", async () => {
+      await open();
+      fireEvent.click(
+        within(screen.getByRole("group", { name: "按 Agent 查看" })).getByRole(
+          "button",
+          { name: "Codex 0" },
+        ),
+      );
+      const button = within(card("webapp")).getByRole("button", {
+        name: "为 Codex 启用「webapp」",
+      });
+      expect(button).toHaveTextContent("启用");
+      expect(
+        within(card("webapp")).queryByRole("button", {
+          name: "为 Claude Code 停用「webapp」",
+        }),
+      ).toBeNull();
     });
-    expect(button).toHaveTextContent("启用");
-    expect(
-      within(card("webapp")).queryByRole("button", {
-        name: "为 Claude Code 停用「webapp」",
-      }),
-    ).toBeNull();
-  });
 
-  it("详情与卡片同一套 Agent 图标；改了成员后保存即写入已启用的 Agent", async () => {
+  it("详情与卡片状态一致，改了成员后保存即更新已启用的部署", async () => {
     await open();
     fireEvent.click(card("webapp"));
     const toggle = await screen.findByRole("button", {
-      name: "为 Codex 启用「webapp」",
+      name: mcpMode ? "为 Codex 启用「webapp」" : "停用「webapp」",
     });
     expect(screen.getByRole("button", { name: "打开项目目录" })).toBeVisible();
     fireEvent.click(screen.getByRole("checkbox", { name: board.extra }));
-    // 有未保存的修改时先保存，Agent 图标暂时不能点，悬停说明原因
-    expect(toggle).toHaveAttribute("aria-disabled", "true");
-    fireEvent.focus(toggle);
-    expect(await screen.findByRole("tooltip")).toHaveTextContent(
-      "先保存修改，再为 Agent 启停",
-    );
+    if (mcpMode) {
+      expect(toggle).toHaveAttribute("aria-disabled", "true");
+      fireEvent.focus(toggle);
+      expect(await screen.findByRole("tooltip")).toHaveTextContent(
+        "先保存修改，再为 Agent 启停",
+      );
+    } else {
+      expect(toggle).toBeDisabled();
+    }
     fireEvent.click(toggle);
     expect(board.writes()).toEqual([]);
     fireEvent.click(screen.getByRole("button", { name: "保存" }));
     await waitFor(() => expect(board.writes()).toEqual([board.saved]));
     await waitFor(() =>
       expect(success).toHaveBeenCalledWith(
-        `已保存并写入 Claude Code，${board.reload}`,
+        mcpMode
+          ? `已保存并写入 Claude Code，${board.reload}`
+          : `已保存项目共享 Skill，${board.reload}`,
       ),
     );
   });
 
-  it("还没有 Agent 启用时，详情保存只记录成员", async () => {
+  it("未启用时，详情保存只记录成员", async () => {
     await open();
     fireEvent.click(card("note"));
     fireEvent.click(await screen.findByRole("checkbox", { name: board.extra }));
     fireEvent.click(screen.getByRole("button", { name: "保存" }));
     await waitFor(() =>
       expect(success).toHaveBeenCalledWith(
-        "已保存，可在卡片上为需要的 Agent 启用",
+        mcpMode
+          ? "已保存，可在卡片上为需要的 Agent 启用"
+          : "已保存，可启用项目共享 Skill",
       ),
     );
     expect(failure).not.toHaveBeenCalled();
   });
 });
 
-it("Skill 项目的 Agent 图标说明写到哪个目录，共享目录还会被谁读取", async () => {
+it.each([skillBoard, mcpBoard])(
+  "$name 项目页不移除部署状态未知的远程项目",
+  async (board) => {
+    board.setup();
+    setTarget({ id: "old-server", name: "测试服务器", connected: true });
+    handlers.set("remote_request", ({ method }) => {
+      if (method === "list_projects")
+        return [makeProject({ deployment: undefined })];
+      if (method === "get_settings") return defaultSettings();
+      if (method === "mcp_request")
+        return {
+          entries: [],
+          groups: [],
+          projects: {},
+          servers: [],
+          discovered: [],
+        };
+      return [];
+    });
+    const ui = renderWithProviders(
+      board.name === "Skill" ? <ProjectsPage /> : <McpProjectsPage />,
+    );
+    try {
+      const remove = await screen.findByRole("button", { name: "移除 webapp" });
+      expect(remove).toBeDisabled();
+      expect(remove).toHaveAttribute(
+        "title",
+        "请更新远程助手后管理项目共享 Skill",
+      );
+      fireEvent.click(remove);
+      expect(screen.queryByRole("dialog")).toBeNull();
+    } finally {
+      ui.unmount();
+      setTarget({ id: "local", name: "本机", connected: true });
+    }
+  },
+);
+
+it("Skill 项目的共享开关说明两个写入位置", async () => {
   skillBoard.setup();
+  handlers.set("list_projects", () => [makeProject({ skillIds: ["s1"] })]);
   skillBoard.render();
-  const icon = await screen.findByRole("button", {
-    name: "为 Codex 启用「webapp」",
+  const button = await screen.findByRole("button", {
+    name: "启用「webapp」",
   });
-  fireEvent.focus(icon);
-  expect(await screen.findByRole("tooltip")).toHaveTextContent(
-    "写到 .agents/skills（共享目录，Pi、OpenCode、Grok Build 也会读取）",
-  );
+  expect(button.title).toContain(".agents/skills");
+  expect(button.title).toContain(".claude/skills");
 });
 
 it("MCP 项目的 Agent 图标说明写到哪个配置文件", async () => {

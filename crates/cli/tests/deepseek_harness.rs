@@ -87,10 +87,10 @@ fn harness_alias_deploys_groups_and_projects_to_private_roots() {
         "App",
     ]);
     home.ok(&["projects", "add", "App", "--skills", "demo"]);
-    home.ok(&["projects", "enable", "App", "--agent", "deepseek-harness"]);
-    assert!(project.join(".dsh/skills/demo/SKILL.md").is_file());
-    home.ok(&["projects", "disable", "App", "--agent", "dsh"]);
-    assert!(!project.join(".dsh/skills/demo").exists());
+    home.ok(&["projects", "enable", "App"]);
+    assert!(project.join(".agents/skills/demo/SKILL.md").is_file());
+    home.ok(&["projects", "disable", "App"]);
+    assert!(!project.join(".agents/skills/demo").exists());
 }
 
 #[test]

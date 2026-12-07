@@ -41,11 +41,6 @@ pub fn dispatch(state: &AppState, method: &str, params: Value) -> Result<Value, 
             state,
             arg(&params, "agentId")?,
         )?),
-        "apply_project" => serde_json::to_value(projects::apply_project(
-            state,
-            arg(&params, "projectId")?,
-            arg(&params, "selection")?,
-        )?),
         "collect_project_skill" => serde_json::to_value(projects::collect_project_skill(
             state,
             arg(&params, "projectId")?,
@@ -85,10 +80,9 @@ pub fn dispatch(state: &AppState, method: &str, params: Value) -> Result<Value, 
         "restore_skill_file" => {
             serde_json::to_value(projects::restore_skill_file(state, arg(&params, "id")?)?)
         }
-        "set_project_agent" => serde_json::to_value(projects::set_project_agent(
+        "set_project_enabled" => serde_json::to_value(projects::set_project_enabled(
             state,
             arg(&params, "projectId")?,
-            arg(&params, "agentId")?,
             arg(&params, "enabled")?,
         )?),
         "reapply_project" => serde_json::to_value(projects::reapply_project(
@@ -106,21 +100,6 @@ pub fn dispatch(state: &AppState, method: &str, params: Value) -> Result<Value, 
             arg(&params, "projectId")?,
             arg(&params, "path")?,
             arg(&params, "enabled")?,
-        )?),
-        "unapply_project" => serde_json::to_value(projects::unapply_project(
-            state,
-            arg(&params, "projectId")?,
-            arg(&params, "skillIds")?,
-            arg(&params, "force")?,
-        )?),
-        "update_project" => serde_json::to_value(projects::update_project(
-            state,
-            arg(&params, "projectId")?,
-            arg(&params, "name")?,
-            arg(&params, "agentIds")?,
-            arg(&params, "skillIds")?,
-            arg(&params, "groupIds")?,
-            arg(&params, "linkMode")?,
         )?),
         "write_project_gitignore" => serde_json::to_value(projects::write_project_gitignore(
             state,

@@ -1,10 +1,17 @@
 use super::{scanner, studio::Studio};
 use crate::{
     fs::paths,
-    models::{config::AppConfig, project::ProjectBinding, skill::Skill},
+    models::{
+        config::AppConfig,
+        project::{scan_roots, ProjectBinding},
+        skill::Skill,
+    },
     Error, Result,
 };
-use std::path::{Path, PathBuf};
+use std::{
+    collections::HashSet,
+    path::{Path, PathBuf},
+};
 
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -24,68 +31,95 @@ impl Studio {
         config: &AppConfig,
         project: &ProjectBinding,
     ) -> Result<Vec<ProjectLocalSkill>> {
-        let hub = self.store().hub_dir(config);
+        let mut entries = self.scan_project_locals(config, project)?;
+        for item in &mut entries {
+            item.tokens = super::tokens::estimate_skill(&item.storage_path);
+        }
+        Ok(entries)
+    }
+
+    pub fn project_uncollected_skill_count(
+        &self,
+        config: &AppConfig,
+        project: &ProjectBinding,
+    ) -> Result<usize> {
+        Ok(self
+            .scan_project_locals(config, project)?
+            .iter()
+            .filter(|s| !s.collected && !s.managed && s.entry.frontmatter.is_some())
+            .count())
+    }
+
+    fn scan_project_locals(
+        &self,
+        config: &AppConfig,
+        project: &ProjectBinding,
+    ) -> Result<Vec<ProjectLocalSkill>> {
+        let hub = self.store().hub_dir(config).canonicalize().ok();
         let mut entries = scanner::scan_project(&project.root)?;
+        let scope = format!("project:{}", project.id);
         let suspended: Vec<_> = self
             .skill_backups()?
             .into_iter()
-            .filter(|r| r.disabled && r.scope == format!("project:{}", project.id))
+            .filter(|r| r.disabled && r.scope == scope)
             .collect();
+        let roots: Vec<_> = scan_roots(&project.root).collect();
         for r in &suspended {
-            let payload = self.backup_payload(r);
-            let agent = crate::models::agent::AGENTS
+            let Some(root) = roots
                 .iter()
-                .find(|a| a.project_root(&project.root).as_deref() == r.original_path.parent());
-            if let Some(a) = agent {
-                entries.push(scanner::ScannedEntry {
-                    name: r.name.clone(),
-                    path: r.original_path.clone(),
-                    root: r.original_path.parent().unwrap().into(),
-                    agent_id: a.id.into(),
-                    kind: scanner::classify_entry(&payload),
-                    frontmatter: payload
-                        .join("SKILL.md")
-                        .is_file()
-                        .then(|| scanner::parse_frontmatter(&payload.join("SKILL.md"))),
-                });
-            }
+                .find(|root| Some(root.path.as_path()) == r.original_path.parent())
+            else {
+                continue;
+            };
+            let payload = self.backup_payload(r);
+            let document = payload.join(scanner::SKILL_FILE);
+            entries.push(scanner::ScannedEntry {
+                name: r.name.clone(),
+                path: r.original_path.clone(),
+                root: root.path.clone(),
+                agent_id: root.source().into(),
+                kind: scanner::classify_entry(&payload),
+                frontmatter: document
+                    .is_file()
+                    .then(|| scanner::parse_frontmatter(&document)),
+            });
         }
-        entries
+        let entry_key = |p: &Path| paths::comparable_path_key(&paths::physical_entry_path(p));
+        let owned: HashSet<_> = project
+            .managed_entries
+            .iter()
+            .map(|e| entry_key(&e.target_path))
+            .collect();
+        Ok(entries
             .into_iter()
             .map(|entry| {
-                let managed = project
-                    .managed_entries
-                    .iter()
-                    .any(|e| paths::paths_alias(&e.target_path, &entry.path));
-                let collected = match &entry.kind {
-                    scanner::EntryKind::Link { .. } => {
-                        entry.path.canonicalize().is_ok_and(|path| {
-                            hub.canonicalize()
-                                .is_ok_and(|hub| paths::path_is_within(&hub, &path))
-                        })
-                    }
+                let managed = owned.contains(&entry_key(&entry.path));
+                let source = match &entry.kind {
+                    scanner::EntryKind::Link { .. } => Some(entry.path.as_path()),
                     scanner::EntryKind::ManagedCopy { source_path, .. } => {
-                        source_path.canonicalize().is_ok_and(|path| {
-                            hub.canonicalize()
-                                .is_ok_and(|hub| paths::path_is_within(&hub, &path))
-                        })
+                        Some(source_path.as_path())
                     }
-                    _ => false,
+                    _ => None,
                 };
+                let collected = hub.as_ref().zip(source).is_some_and(|(hub, source)| {
+                    source
+                        .canonicalize()
+                        .is_ok_and(|path| paths::path_is_within(hub, &path))
+                });
                 let record = suspended.iter().find(|r| r.original_path == entry.path);
                 let storage_path = record
                     .map(|r| self.backup_payload(r))
                     .unwrap_or_else(|| entry.path.clone());
-                Ok(ProjectLocalSkill {
-                    tokens: super::tokens::estimate_skill(&storage_path),
+                ProjectLocalSkill {
+                    tokens: Default::default(),
                     disabled: record.is_some(),
                     storage_path,
                     entry,
                     collected,
                     managed,
-                })
+                }
             })
-            .collect()
+            .collect())
     }
 
     /// Project collection shares the same relocation journal as global/local
@@ -101,7 +135,7 @@ impl Studio {
             .project(project_id)
             .ok_or_else(|| Error::NotFound("项目不存在".into()))?;
         let entry = self
-            .project_local_skills(config, project)?
+            .scan_project_locals(config, project)?
             .into_iter()
             .find(|entry| entry.entry.path == path)
             .ok_or_else(|| Error::invalid("项目 skill 已变化，请刷新后重试"))?;
