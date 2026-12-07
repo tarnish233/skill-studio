@@ -252,16 +252,19 @@ fn deployment_status_aggregates_shared_and_claude_entries() {
     fs::write(root.join(".claude/skills/demo/SKILL.md"), "local").unwrap();
     let deployed = project_deployment(&c.projects[0]).unwrap();
     assert!(deployed.stale);
-    assert!(deployed
-        .issue
-        .unwrap()
-        .contains(".claude/skills/demo：副本已被修改"));
+    // Diagnostics use the platform's path display, but the entry and reason must match.
+    let modified = deployed.issue.unwrap().replace('\\', "/");
+    assert!(
+        modified.contains(".claude/skills/demo：副本已被修改"),
+        "{modified}"
+    );
     fs::remove_dir_all(root.join(".agents/skills/demo")).unwrap();
     let deployed = project_deployment(&c.projects[0]).unwrap();
-    assert!(deployed
-        .issue
-        .unwrap()
-        .contains(".agents/skills/demo：已不存在"));
+    let missing = deployed.issue.unwrap().replace('\\', "/");
+    assert!(
+        missing.contains(".agents/skills/demo：已不存在"),
+        "{missing}"
+    );
     studio.set_project_enabled(&mut c, "p", false).unwrap();
     assert!(project_deployment(&c.projects[0]).is_none());
 }
