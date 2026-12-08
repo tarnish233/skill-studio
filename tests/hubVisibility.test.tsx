@@ -1,4 +1,5 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { managedMcpRow, managedMcpRows, originalMcpRow } from "./mocks/mcp";
 import { useQueryClient } from "@tanstack/react-query";
 import { expect, it } from "vitest";
 import { LibraryPage } from "@/pages/LibraryPage";
@@ -110,34 +111,40 @@ it("maps disabled Claude and new Agents to MCP statistics and clears hidden filt
       ? {
           running: false,
           servers: [],
-          discovered: [],
           scanWarnings: [],
-          entries: ["opencode", "codex"].map((agent) => ({
-            id: agent,
-            name: agent,
-            mode: "direct",
-            definition: { type: "stdio", command: agent },
-            oauth: false,
-            clientId: null,
-            scopes: [],
-            provenance: {
-              sourceIds: [agent],
-              originalSources: [
-                { agent, path: `/global/${agent}`, project: null, key: agent },
-              ],
-            },
-            bindings: [
-              {
-                id: agent,
-                agent,
-                path: `/global/${agent}`,
-                project: null,
-                key: agent,
-                original: null,
-                installed: { command: agent },
+          catalogRows: managedMcpRows(
+            ["opencode", "codex"].map((agent) => ({
+              id: agent,
+              name: agent,
+              mode: "direct",
+              definition: { type: "stdio", command: agent },
+              oauth: false,
+              clientId: null,
+              scopes: [],
+              provenance: {
+                sourceIds: [agent],
+                originalSources: [
+                  {
+                    agent,
+                    path: `/global/${agent}`,
+                    project: null,
+                    key: agent,
+                  },
+                ],
               },
-            ],
-          })),
+              bindings: [
+                {
+                  id: agent,
+                  agent,
+                  path: `/global/${agent}`,
+                  project: null,
+                  key: agent,
+                  original: null,
+                  installed: { command: agent },
+                },
+              ],
+            })),
+          ),
         }
       : null,
   );
@@ -175,6 +182,7 @@ it("hides private unmanaged MCPs but keeps shared connections and independent Hu
     id: `${agent}-${command}`,
     agent,
     path: `/global/${agent}`,
+    project: null,
     key: command,
     scope: "用户全局",
     enabled: true,
@@ -187,8 +195,8 @@ it("hides private unmanaged MCPs but keeps shared connections and independent Hu
           running: false,
           servers: [],
           scanWarnings: [],
-          entries: [
-            {
+          catalogRows: [
+            managedMcpRow({
               id: "hub",
               name: "Hub tools",
               mode: "direct",
@@ -197,28 +205,22 @@ it("hides private unmanaged MCPs but keeps shared connections and independent Hu
               clientId: null,
               scopes: [],
               bindings: [],
-            },
-          ],
-          discovered: [
-            ...["opencode", "grok", "claude"].map((agent) => ({
-              id: agent,
-              name: `Only ${agent}`,
-              server: null,
-              issue: null,
-              managedId: null,
-              sources: [source(agent, agent)],
-            })),
-            {
+            }),
+            ...["opencode", "grok", "claude"].map((agent) =>
+              originalMcpRow({
+                id: agent,
+                name: `Only ${agent}`,
+                sources: [source(agent, agent)],
+              }),
+            ),
+            originalMcpRow({
               id: "shared",
               name: "Shared tools",
-              server: null,
-              issue: null,
-              managedId: null,
               sources: [
                 source("opencode", "shared"),
                 source("codex", "shared"),
               ],
-            },
+            }),
           ],
         }
       : null,

@@ -15,9 +15,11 @@ use skill_studio_core::models::agent::AGENTS;
 use skill_studio_core::models::config::AppConfig;
 use skill_studio_core::models::same_members;
 use skill_studio_mcp::agents as mcp_agents;
-use skill_studio_mcp::discovery::{Discovered, Source};
-use skill_studio_mcp::management::{groups::Group, projects::Project, Binding, Catalog, Entry};
-use skill_studio_mcp::native;
+use skill_studio_mcp::discovery::Source;
+pub use skill_studio_mcp::management::CatalogRow as Row;
+use skill_studio_mcp::management::{
+    catalog_rows, groups::Group, projects::Project, Catalog, Entry,
+};
 use skill_studio_service::state::AppState;
 
 use super::Ctx;
@@ -85,14 +87,6 @@ pub fn run(command: &McpCommand, ctx: &Ctx) -> Result<crate::report::Report, Cli
     }
 }
 
-/// Hub 里的一行：托管的 MCP，或扫描到的原有配置（`managed` 为 false）。
-/// 同一个 MCP 配在几个地方时合成一行，`sources` 是它在各 Agent 配置里的位置
-pub struct Row {
-    pub entry: Entry,
-    pub managed: bool,
-    pub sources: Vec<Source>,
-}
-
 /// MCP 的一览：托管状态、Hub 的各行，以及 Skill 配置（项目、设置）
 pub struct Mcp {
     pub config: AppConfig,
@@ -103,90 +97,13 @@ pub struct Mcp {
 
 pub fn load(state: &AppState) -> Result<Mcp, CliError> {
     let overview = skill_studio_service::mcp::overview(state, None)?;
-    let rows = rows(&overview.catalog, &overview.scanned.discovered);
+    let rows = catalog_rows(&overview.catalog, &overview.scanned.discovered);
     Ok(Mcp {
         config: state.config().clone(),
         catalog: overview.catalog,
         rows,
         warnings: overview.warnings,
     })
-}
-
-fn same(binding: &Binding, source: &Source) -> bool {
-    binding.agent == source.agent
-        && binding.path == source.path
-        && binding.key == source.key
-        && binding.project == source.project
-}
-
-/// 与前端 `rows()` 相同的合并规则：扫描到的配置先认分组、项目里记下的引用，再并进
-/// 对应的托管条目（接入位置相同或定义相同），剩下的作为原有配置单独成行
-fn rows(catalog: &Catalog, discovered: &[Discovered]) -> Vec<Row> {
-    let owned: Vec<&Binding> = catalog.owned_bindings().collect();
-    let references: Vec<&Entry> = catalog
-        .groups
-        .iter()
-        .flat_map(|g| &g.references)
-        .chain(catalog.projects.values().flat_map(|p| &p.references))
-        .collect();
-    let mut result: Vec<Row> = catalog
-        .entries
-        .iter()
-        .map(|entry| Row {
-            entry: entry.clone(),
-            managed: true,
-            sources: vec![],
-        })
-        .collect();
-    for found in discovered {
-        let reference = references.iter().find(|entry| {
-            entry.id == found.id
-                || entry
-                    .bindings
-                    .iter()
-                    .any(|b| found.sources.iter().any(|s| same(b, s)))
-                || owned
-                    .iter()
-                    .any(|b| b.id == entry.id && found.sources.iter().any(|s| same(b, s)))
-        });
-        let source = found
-            .sources
-            .iter()
-            .find(|s| reference.is_some_and(|r| r.bindings.iter().any(|b| same(b, s))))
-            .or(found.sources.first());
-        let definition = match source {
-            Some(source) => native::canonical(&source.definition, &source.agent),
-            None => native::canonical(&json!({}), "claude"),
-        };
-        let matched = result.iter_mut().find(|row| {
-            found.managed_id.as_deref() == Some(row.entry.id.as_str())
-                || row
-                    .entry
-                    .bindings
-                    .iter()
-                    .chain(owned.iter().copied().filter(|b| b.id == row.entry.id))
-                    .any(|b| found.sources.iter().any(|s| same(b, s)))
-                || native::canonical(&row.entry.definition, "claude") == definition
-        });
-        if let Some(row) = matched {
-            row.sources.extend(found.sources.iter().cloned());
-            continue;
-        }
-        result.push(Row {
-            entry: Entry {
-                id: reference
-                    .map(|r| r.id.clone())
-                    .unwrap_or_else(|| found.id.clone()),
-                name: found.name.clone(),
-                mode: "direct".into(),
-                definition,
-                ..Default::default()
-            },
-            managed: false,
-            sources: found.sources.clone(),
-        });
-    }
-    result
 }
 
 /// 部署记录里的成员快照与 Hub 里现在的定义比较（与前端 entrySnapshot 一致）

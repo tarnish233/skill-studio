@@ -1,4 +1,5 @@
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import { managedMcpRows, originalMcpRow } from "./mocks/mcp";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { beforeEach, expect, it } from "vitest";
 import { GroupsPage } from "@/pages/GroupsPage";
@@ -42,9 +43,11 @@ function setup() {
     projects: [makeProject({ id: "p", name: "webapp", skillIds: ["a"] })],
     status: {
       running: false,
-      entries: [entry("m", "Work"), entry("extra", "Extra")],
+      catalogRows: managedMcpRows([
+        entry("m", "Work"),
+        entry("extra", "Extra"),
+      ]),
       servers: [],
-      discovered: [],
       scanWarnings: [],
       groups: [{ id: "g", name: "Dev", entryIds: ["m"], sortOrder: 0 }],
       activeGroups: {},
@@ -146,7 +149,7 @@ it.each([
     else
       data.status = {
         ...data.status,
-        entries: data.status.entries.filter((e) => e.id !== "m"),
+        catalogRows: data.status.catalogRows.filter((r) => r.entry.id !== "m"),
       };
     await act(async () => {
       await client().invalidateQueries({ queryKey: key });
@@ -197,7 +200,7 @@ it("MCP project retains its draft when only its MCP record is deleted", async ()
 it("MCP editing keeps the opening revision rather than the externally refreshed entry", async () => {
   const data = setup();
   const opened = JSON.parse(
-    JSON.stringify(data.status.entries[0]),
+    JSON.stringify(data.status.catalogRows[0].entry),
   ) as ManagedMcp;
   const client = renderPage(McpPage);
   fireEvent.click(await screen.findByRole("button", { name: "编辑 Work" }));
@@ -205,13 +208,13 @@ it("MCP editing keeps the opening revision rather than the externally refreshed 
   fireEvent.change(field, { target: { value: "Mine" } });
   data.status = {
     ...data.status,
-    entries: [
+    catalogRows: managedMcpRows([
       {
         ...opened,
         name: "Theirs",
         definition: { type: "stdio", command: "external" },
       },
-    ],
+    ]),
   };
   handlers.set("mcp_request", ({ method }) => {
     if (method === "list") return data.status;
@@ -244,16 +247,12 @@ it("MCP adoption excludes opted-out sources without altering managed binding IDs
   }));
   data.status = {
     ...data.status,
-    entries: [],
     groups: [],
     projects: {},
-    discovered: [
-      {
+    catalogRows: [
+      originalMcpRow({
         id: "native",
         name: "Native",
-        managedId: null,
-        server: null,
-        issue: null,
         sources: ["claude", "codex"].map((agent) => ({
           id: `source-${agent}`,
           agent,
@@ -265,7 +264,7 @@ it("MCP adoption excludes opted-out sources without altering managed binding IDs
           gateway: false,
           definition: { type: "stdio", command: "native" },
         })),
-      },
+      }),
     ],
   };
   renderPage(McpPage);
@@ -302,7 +301,10 @@ it("a successful MCP save uses its committed bindings, not a later refresh, as t
     original: null,
     installed: { command: "work" },
   };
-  data.status.entries[0] = { ...data.status.entries[0], bindings: [binding] };
+  data.status.catalogRows[0].entry = {
+    ...data.status.catalogRows[0].entry,
+    bindings: [binding],
+  };
   let committed!: ManagedMcp;
   let saves = 0;
   handlers.set("mcp_request", ({ method, params }) => {
@@ -317,7 +319,7 @@ it("a successful MCP save uses its committed bindings, not a later refresh, as t
       // Another editor wins after this commit but before the refresh completes.
       data.status = {
         ...data.status,
-        entries: [{ ...committed, name: "Theirs" }],
+        catalogRows: managedMcpRows([{ ...committed, name: "Theirs" }]),
       };
       return committed;
     }

@@ -66,6 +66,13 @@ pub struct Source {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub project_overrides: Vec<ProjectOverride>,
 }
+
+impl Source {
+    pub(crate) fn discovery_id(&self) -> &str {
+        self.id.strip_prefix("source-").unwrap_or(&self.id)
+    }
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Discovered {
@@ -320,25 +327,29 @@ fn read_entries(
             definition: entry.clone(),
             project_overrides: Vec::new(),
         };
+        let connection = crate::native::connection_key(entry, &file.agent);
         let managed_id = own
             .or_else(|| {
                 server
                     .as_ref()
+                    .filter(|_| !connection.contextual)
                     .and_then(|s| managed.iter().find(|m| connection_eq(s, m)))
             })
             .map(|s| s.id.clone());
-        // Merge equivalent connections across names and agents, retaining every source.
-        let comparison = comparison_key(entry, file);
+        // Native connections preserve all execution fields, including Agent extensions.
+        // Relative paths and substitutions are only comparable in the same config scope.
+        let comparison = if connection.contextual {
+            json!([connection.definition, file.path, file.scope])
+        } else {
+            connection.definition
+        };
         let existing = result.discovered.iter_mut().find(|d| {
             if managed_id.is_some() {
                 d.managed_id == managed_id
             } else {
                 d.managed_id.is_none()
-                    && match (server.as_ref(), d.server.as_ref()) {
-                        (Some(a), Some(b)) => connection_eq(a, b),
-                        (None, None) => d.comparison == comparison,
-                        _ => false,
-                    }
+                    && d.comparison == comparison
+                    && d.server.is_some() == server.is_some()
             }
         });
         if let Some(existing) = existing {
@@ -359,35 +370,6 @@ fn read_entries(
         }
     }
 }
-// Preserve unknown fields when comparing read-only entries. Do not turn a partial
-// parse into a definition that can be adopted with missing client behavior.
-fn comparison_key(value: &Value, file: &ScanFile) -> Value {
-    let mut result = crate::native::canonical(value, &file.agent);
-    if let Some(object) = result.as_object_mut() {
-        object.remove("enabled");
-        let http = object.contains_key("url");
-        object
-            .entry("type")
-            .or_insert(json!(if http { "http" } else { "stdio" }));
-        if http {
-            object.entry("headers").or_insert(json!({}));
-        } else {
-            object.entry("args").or_insert(json!([]));
-            object.entry("env").or_insert(json!({}));
-            object.entry("cwd").or_insert(Value::Null);
-            // Relative working directories can mean different things by scope.
-            if object
-                .get("cwd")
-                .and_then(Value::as_str)
-                .is_some_and(|cwd| !Path::new(cwd).is_absolute())
-            {
-                return json!([result, file.path, file.scope]);
-            }
-        }
-    }
-    result
-}
-
 pub fn normalize(name: &str, id: &str, value: &Value, agent: &str) -> Result<Server> {
     let value = crate::native::canonical(value, agent);
     let input = value.as_object().context("服务配置必须为对象")?;
@@ -425,7 +407,7 @@ pub fn normalize(name: &str, id: &str, value: &Value, agent: &str) -> Result<Ser
             unknown.join("、")
         );
     }
-    if contains_expansion(&value) {
+    if crate::native::contains_expansion(&value) {
         bail!("配置包含变量引用，暂不自动托管；仍由原 Agent 解析");
     }
     let mut normalized = value.clone();
@@ -449,15 +431,6 @@ pub fn normalize(name: &str, id: &str, value: &Value, agent: &str) -> Result<Ser
     }
     Ok(server)
 }
-fn contains_expansion(value: &Value) -> bool {
-    match value {
-        Value::String(s) => s.contains("${") || s.contains("{env:") || s.contains("{file:"),
-        Value::Array(a) => a.iter().any(contains_expansion),
-        Value::Object(o) => o.values().any(contains_expansion),
-        _ => false,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

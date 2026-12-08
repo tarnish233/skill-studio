@@ -1,4 +1,5 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { managedMcpRows } from "./mocks/mcp";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { toast } from "sonner";
 import { ProjectsPage } from "@/pages/ProjectsPage";
@@ -144,9 +145,8 @@ const skillBoard: Board = {
       method === "list"
         ? {
             running: false,
-            entries: [],
+            catalogRows: [],
             servers: [],
-            discovered: [],
             scanWarnings: [],
             projects: o.otherSide
               ? {
@@ -236,9 +236,8 @@ const mcpBoard: Board = {
     status = {
       running: false,
       servers: [],
-      discovered: [],
       scanWarnings: [],
-      entries: [hf, work, ctx],
+      catalogRows: managedMcpRows([hf, work, ctx]),
       groups: [{ id: "g1", name: "前端", entryIds: ["work"], sortOrder: 0 }],
       activeGroups: {},
       projects: {
@@ -511,7 +510,9 @@ describe.each([skillBoard, mcpBoard])("$name 项目页", (board) => {
       name: mcpMode ? "为 Codex 启用「webapp」" : "停用「webapp」",
     });
     expect(screen.getByRole("button", { name: "打开项目目录" })).toBeVisible();
-    fireEvent.click(screen.getByRole("checkbox", { name: board.extra }));
+    const extra = screen.getByRole("checkbox", { name: board.extra });
+    await waitFor(() => expect(extra).toBeEnabled());
+    fireEvent.click(extra);
     if (mcpMode) {
       expect(toggle).toHaveAttribute("aria-disabled", "true");
       fireEvent.focus(toggle);
@@ -537,7 +538,9 @@ describe.each([skillBoard, mcpBoard])("$name 项目页", (board) => {
   it("未启用时，详情保存只记录成员", async () => {
     await open();
     fireEvent.click(card("note"));
-    fireEvent.click(await screen.findByRole("checkbox", { name: board.extra }));
+    const extra = await screen.findByRole("checkbox", { name: board.extra });
+    await waitFor(() => expect(extra).toBeEnabled());
+    fireEvent.click(extra);
     fireEvent.click(screen.getByRole("button", { name: "保存" }));
     await waitFor(() =>
       expect(success).toHaveBeenCalledWith(
@@ -561,11 +564,10 @@ it.each([skillBoard, mcpBoard])(
       if (method === "get_settings") return defaultSettings();
       if (method === "mcp_request")
         return {
-          entries: [],
+          catalogRows: [],
           groups: [],
           projects: {},
           servers: [],
-          discovered: [],
         };
       return [];
     });

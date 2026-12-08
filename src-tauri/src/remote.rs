@@ -756,7 +756,7 @@ print(p, end='')
         assert!(!inventory.to_string().contains("fixture-private-token"));
         let status = mcp("list", Value::Null).unwrap();
         assert_eq!(status["running"], false);
-        assert!(status["discovered"]
+        assert!(status["catalogRows"]
             .to_string()
             .contains("fixture-private-token"));
 
@@ -795,7 +795,11 @@ print(p, end='')
             .contains("服务器上暂不支持 Studio 网关"));
         mcp("removeGroup", json!({"id": "live-group"})).unwrap();
         mcp("removeEntry", json!({"id": "live-tool", "restore": true})).unwrap();
-        assert_eq!(mcp("list", Value::Null).unwrap()["entries"], json!([]));
+        assert!(mcp("list", Value::Null).unwrap()["catalogRows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|row| row["managed"] == false));
         disconnect(&state, &profile.id).unwrap();
         assert_eq!(remote_file(".codex/config.toml"), codex_before);
         assert!(request(&state, &profile.id, "scan_mcp", json!({}))

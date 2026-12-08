@@ -39,11 +39,3 @@ export interface McpSource {
   /** Pi project entries that only override this user-level server. */
   projectOverrides?: McpProjectOverride[];
 }
-export interface DiscoveredMcp {
-  id: string;
-  name: string;
-  server: McpServer | null;
-  sources: McpSource[];
-  issue: string | null;
-  managedId: string | null;
-}

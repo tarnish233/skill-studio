@@ -1,4 +1,5 @@
 import { cleanup, screen, waitFor } from "@testing-library/react";
+import { managedMcpRows } from "./mocks/mcp";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import App from "@/App";
@@ -211,9 +212,8 @@ it("switches the MCP Hub between this machine and a server without mixing their 
   const status = (name: string) => ({
     running: false,
     servers: [],
-    discovered: [],
     scanWarnings: [],
-    entries: [
+    catalogRows: managedMcpRows([
       {
         id: name,
         name,
@@ -224,7 +224,7 @@ it("switches the MCP Hub between this machine and a server without mixing their 
         scopes: [],
         bindings: [],
       },
-    ],
+    ]),
   });
   handlers.set("mcp_request", ({ method }) =>
     method === "list" ? status("local-mcp") : null,

@@ -33,9 +33,8 @@ export const invoke = vi.fn(async (command: string, args: unknown) => {
   ) {
     return {
       running: false,
-      entries: [],
+      catalogRows: [],
       servers: [],
-      discovered: [],
       scanWarnings: [],
     };
   }

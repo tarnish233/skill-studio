@@ -1,9 +1,4 @@
-import {
-  mcpRequest,
-  type McpServer,
-  type McpSource,
-  type DiscoveredMcp,
-} from "./mcp";
+import { mcpRequest, type McpServer, type McpSource } from "./mcp";
 export type Definition = Record<string, unknown>;
 export const MCP_STATUS_STALE_TIME = 30_000;
 export const MCP_STATUS_POLL_INTERVAL = 30_000;
@@ -127,9 +122,9 @@ export interface ManagementStatus {
   projectIssues?: Record<string, Record<string, string>>;
   gatewayOutdated?: boolean;
   running: boolean;
-  entries: ManagedMcp[];
   servers: McpServer[];
-  discovered: DiscoveredMcp[];
+  /** Composed on the backend, including source ownership and contextual equivalence. */
+  catalogRows: McpRow[];
   scanWarnings: string[];
 }
 export interface McpRow {
@@ -151,36 +146,6 @@ export function mcpSourceIds(row: McpRow): string[] {
         : ["unknown"],
     ),
   ];
-}
-export function canonical(
-  definition: Definition,
-  agent = "claude",
-): Definition {
-  const value = { ...definition };
-  if (agent === "codex" && "http_headers" in value) {
-    value.headers = value.http_headers;
-    delete value.http_headers;
-  }
-  if (agent === "opencode" && typeof value.disabled === "boolean") {
-    value.enabled = !value.disabled;
-    delete value.disabled;
-  }
-  if (agent === "opencode") {
-    if (Array.isArray(value.command) && value.command.length) {
-      const [command, ...args] = value.command;
-      value.command = command;
-      value.args = args;
-    }
-    if ("environment" in value) {
-      value.env = value.environment;
-      delete value.environment;
-    }
-    if (value.type === "local") value.type = "stdio";
-    else if (value.type === "remote") value.type = "http";
-  }
-  value.type ??= value.url ? "http" : "stdio";
-  if (value.type === "streamable-http") value.type = "http";
-  return value;
 }
 function stable(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(stable).join(",")}]`;
@@ -226,95 +191,28 @@ export function ownedBindings(status?: ManagementStatus): ManagedBinding[] {
 
 export function rows(status?: ManagementStatus): McpRow[] {
   if (!status) return [];
-  const owned = ownedBindings(status);
-  const entries = status.entries ?? [];
-  const result: McpRow[] = entries.map((entry) => ({
-    entry,
-    managed: true,
-    sources: [],
-    authorized: status.servers?.find((s) => s.id === entry.id)?.authorized,
-    authRequired: status.servers?.find((s) => s.id === entry.id)?.authRequired,
-  }));
-  for (const discovered of status.discovered ?? []) {
-    const reference = [
-      ...(status.groups ?? []).flatMap((g) => g.references ?? []),
-      ...Object.values(status.projects ?? {}).flatMap(
-        (p) => p.references ?? [],
-      ),
-    ].find(
-      (entry) =>
-        entry.id === discovered.id ||
-        entry.bindings.some((b) =>
-          discovered.sources.some(
-            (source) =>
-              b.agent === source.agent &&
-              b.path === source.path &&
-              b.key === source.key &&
-              b.project === (source.project ?? null),
-          ),
-        ) ||
-        owned.some(
-          (b) =>
-            b.id === entry.id &&
-            discovered.sources.some(
-              (source) =>
-                b.agent === source.agent &&
-                b.path === source.path &&
-                b.key === source.key &&
-                b.project === (source.project ?? null),
-            ),
-        ),
-    );
-    const source =
-      discovered.sources.find((source) =>
-        reference?.bindings.some(
-          (b) =>
-            b.agent === source.agent &&
-            b.path === source.path &&
-            b.key === source.key &&
-            b.project === (source.project ?? null),
-        ),
-      ) ?? discovered.sources[0];
-    const definition = canonical(source?.definition ?? {}, source?.agent);
-    const match = result.find(
-      (row) =>
-        row.entry.id === discovered.managedId ||
-        [
-          ...row.entry.bindings,
-          ...owned.filter((b) => b.id === row.entry.id),
-        ].some((b) =>
-          discovered.sources.some(
-            (s) =>
-              b.agent === s.agent &&
-              b.path === s.path &&
-              b.project === (s.project ?? null) &&
-              b.key === s.key,
-          ),
-        ) ||
-        stable(canonical(row.entry.definition)) === stable(definition),
-    );
-    if (match) {
-      match.sources.push(...discovered.sources);
-      continue;
-    }
-    result.push({
-      managed: false,
-      sources: discovered.sources,
-      entry: {
-        id: reference?.id ?? discovered.id,
-        name: discovered.name,
-        mode: "direct",
-        definition,
-        oauth: false,
-        clientId: null,
-        scopes: [],
-        bindings: [],
-      },
-    });
-  }
-  return result;
+  const servers = new Map(
+    (status.servers ?? []).map((server) => [server.id, server]),
+  );
+  return status.catalogRows.map((row) => {
+    const gateway = row.managed ? servers.get(row.entry.id) : undefined;
+    return gateway
+      ? {
+          ...row,
+          authorized: gateway.authorized,
+          authRequired: gateway.authRequired,
+        }
+      : row;
+  });
 }
+
 export const managementApi = {
-  list: () => mcpRequest<ManagementStatus>("list"),
+  async list() {
+    const status = await mcpRequest<ManagementStatus>("list");
+    if (!Array.isArray(status?.catalogRows)) {
+      throw new Error("MCP 目录协议不一致，请更新 Skill Studio 或远程辅助程序");
+    }
+    return status;
+  },
   parse: (text: string) => mcpRequest<ParsedMcp[]>("parse", { text }),
 };

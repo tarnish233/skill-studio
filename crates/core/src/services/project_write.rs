@@ -1,7 +1,7 @@
 //! Reconcile the project's shared Skill directories and their ownership records together.
 use super::{
     linker, scanner,
-    studio::Studio,
+    studio::{SkillView, Studio},
     transaction::{self, Transaction},
 };
 use crate::{
@@ -14,7 +14,7 @@ use crate::{
             ProjectBinding, ProjectDeployment, ProjectEntry, ProjectSelection,
             PROJECT_DEPLOYMENT_DIRS,
         },
-        skill::{LinkMode, LinkReport, LinkResult, LinkStatus},
+        skill::{LinkMode, LinkReport, LinkResult, LinkStatus, Skill},
     },
     Error, Result,
 };
@@ -102,13 +102,8 @@ impl Studio {
             for (root, _) in &roots {
                 check_deployment_root(&project.root, root, &globals)?;
             }
-            let mut seen = HashSet::new();
-            for sid in ids.iter().filter(|id| seen.insert(*id)) {
-                let view = views
-                    .iter()
-                    .find(|v| &v.skill.id == sid)
-                    .ok_or_else(|| Error::NotFound(format!("skill {sid}")))?;
-                let skill = super::variants::for_project(config, &view.skill)?;
+            for skill in resolve_sources(config, &project, &ids, &views)? {
+                let sid = &skill.id;
                 let source = skill
                     .source_path
                     .canonicalize()
@@ -136,12 +131,7 @@ impl Studio {
                         let Some(previous) = previous else {
                             // Collection deliberately leaves its original entry in
                             // place. It is never a project-owned deployment.
-                            if config.skill_provenance.get(sid).is_some_and(|record| {
-                                paths::is_same_path(
-                                    &paths::physical_entry_path(&record.original_path),
-                                    &paths::physical_entry_path(&dest),
-                                ) && matches_backlink(&source, &dest)
-                            }) {
+                            if collected_backlink(config, sid, &source, &dest) {
                                 borrowed.push((dest, source.clone()));
                                 continue;
                             }
@@ -279,6 +269,86 @@ impl Studio {
             }
         }
     }
+}
+
+/// Resolve the effective payloads without rewriting any of the saved references.
+fn resolve_sources(
+    config: &AppConfig,
+    project: &ProjectBinding,
+    ids: &[String],
+    views: &[SkillView],
+) -> Result<Vec<Skill>> {
+    let views_by_id: HashMap<_, _> = views.iter().map(|v| (v.skill.id.as_str(), v)).collect();
+    let mut selected: Vec<&SkillView> = Vec::new();
+    let mut by_name = HashMap::new();
+    let mut seen = HashSet::new();
+    for id in ids.iter().filter(|id| seen.insert(*id)) {
+        let view = *views_by_id
+            .get(id.as_str())
+            .ok_or_else(|| Error::NotFound(format!("skill {id}")))?;
+        match by_name.entry(view.skill.name.as_str()) {
+            Entry::Vacant(index) => {
+                index.insert(selected.len());
+                selected.push(view);
+            }
+            Entry::Occupied(index) => {
+                let previous = &mut selected[*index.get()];
+                if previous.catalog_key() != view.catalog_key() {
+                    return Err(Error::invalid(format!(
+                        "项目包含同目录名的多个 skill：{}（内容不同或无法安全合并）",
+                        view.skill.name
+                    )));
+                }
+                if source_priority(config, project, &view.skill)
+                    > source_priority(config, project, &previous.skill)
+                {
+                    *previous = view;
+                }
+            }
+        }
+    }
+    selected
+        .into_iter()
+        .map(|view| super::variants::for_project(config, &view.skill))
+        .collect()
+}
+
+fn source_priority(config: &AppConfig, project: &ProjectBinding, skill: &Skill) -> u8 {
+    // A collected original can be reused only by its own, still-valid source.
+    if PROJECT_DEPLOYMENT_DIRS.iter().any(|(root, _)| {
+        collected_backlink(
+            config,
+            &skill.id,
+            &skill.source_path,
+            &project.root.join(root).join(&skill.name),
+        )
+    }) {
+        3
+    } else if project.skill_ids.contains(&skill.id) {
+        // An explicit choice wins over the deployed source inherited from a group.
+        2
+    } else {
+        u8::from(
+            project
+                .managed_entries
+                .iter()
+                .any(|e| e.skill_id == skill.id),
+        )
+    }
+}
+
+pub(super) fn collected_backlink(
+    config: &AppConfig,
+    skill_id: &str,
+    source: &Path,
+    target: &Path,
+) -> bool {
+    config.skill_provenance.get(skill_id).is_some_and(|record| {
+        paths::is_same_path(
+            &paths::physical_entry_path(&record.original_path),
+            &paths::physical_entry_path(target),
+        ) && matches_backlink(source, target)
+    })
 }
 
 /// Only mutate known, non-redirected project directories; never touch global or Hub roots.

@@ -25,6 +25,7 @@ export interface ProjectLocalSkill {
   storagePath: string;
   collected: boolean;
   managed: boolean;
+  sourceSkillId?: string;
   name: string;
   path: string;
   agentId: string;

@@ -113,6 +113,25 @@ fn disabling_one_group_keeps_the_others_and_the_members_they_share() {
     groups::save_group(&env.dir, group("b", &["beta"]), vec![], None).unwrap();
     env.set("codex", "a", true).unwrap();
     env.set("codex", "b", true).unwrap();
+    let catalog = read(&env.dir).unwrap();
+    let stack = &catalog.active_groups["codex"];
+    assert_eq!(
+        stack[1]
+            .entries
+            .iter()
+            .map(|entry| entry.id.as_str())
+            .collect::<Vec<_>>(),
+        ["beta"]
+    );
+    // Only the physical binding is shared/recorded once, not the member snapshot.
+    assert_eq!(
+        stack
+            .iter()
+            .flat_map(|record| &record.bindings)
+            .filter(|binding| binding.id == "beta")
+            .count(),
+        1
+    );
     env.set("codex", "a", false).unwrap();
     assert_eq!(env.active("codex"), ["b"]);
     assert!(!env.deployed("codex", "alpha"));

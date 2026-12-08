@@ -311,9 +311,8 @@ fn activate_locked(
         "分组",
     )?;
     if !groups.is_empty() {
-        // 每个分组记录自己引入的入口；共用的成员归前一个分组，
-        // 停用它时只要还有别的分组需要就会被保留（见 deploy 里的 wanted 判定）
-        let mut claimed_entries = HashSet::new();
+        // 每组保存自己的完整成员快照以判断待应用状态。物理接入只记一次，
+        // 停用某组时只要还有其他组需要该接入就保留（见 deploy 的 wanted）。
         let mut claimed_bindings = HashSet::new();
         let records = groups
             .iter()
@@ -322,9 +321,7 @@ fn activate_locked(
                 entries: snapshot(
                     &entries
                         .iter()
-                        .filter(|e| {
-                            group.entry_ids.contains(&e.id) && claimed_entries.insert(e.id.clone())
-                        })
+                        .filter(|e| group.entry_ids.contains(&e.id))
                         .cloned()
                         .collect::<Vec<_>>(),
                 ),
@@ -344,7 +341,7 @@ fn activate_locked(
 }
 
 /// 每个 Agent 下、每个在用分组的部署问题：分组写进 Agent 配置的接入已被外部修改或移除。
-/// 共用的成员只记在第一个分组名下（见 `activate`），这里同样标到其他也包含它的在用分组上，
+/// 共用的接入只记在第一个分组名下（见 `activate`），这里同样标到其他也包含它的在用分组上，
 /// 让界面只在受影响的分组卡片上提示「需要检查」。
 pub fn issues(catalog: &Catalog) -> BTreeMap<String, BTreeMap<String, String>> {
     let mut texts = Default::default();

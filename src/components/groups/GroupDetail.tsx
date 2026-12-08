@@ -7,6 +7,7 @@ import { useUnsavedProject } from "@/components/common/NavigationGuard";
 import {
   MemberChecklist,
   type ChecklistItem,
+  type MemberSelection,
 } from "@/components/projects/MemberChecklist";
 import type { GroupCardState } from "./groupCardState";
 
@@ -35,7 +36,8 @@ export function GroupDetail({
   noun,
   hub,
   searchLabel,
-  options,
+  options = [],
+  renderMembers,
   emptyHub,
   note,
   describe,
@@ -55,9 +57,10 @@ export function GroupDetail({
   noun: string;
   hub: string;
   searchLabel: string;
-  options: ChecklistItem[];
+  options?: ChecklistItem[];
+  renderMembers?: (selection: MemberSelection) => ReactNode;
   /** Hub 里还没有可选成员时的提示 */
-  emptyHub: string;
+  emptyHub?: string;
   /** 补充在说明后面的一句话 */
   note?: string;
   /** 标题栏第二行：按当前勾选的成员说明，如数量与 token 体量 */
@@ -105,13 +108,12 @@ export function GroupDetail({
       })),
     ...options,
   ];
+  const updateMembers: MemberSelection["update"] = (change) =>
+    setValue((prev) => ({ ...prev, memberIds: change(prev.memberIds) }));
   const toggleMember = (id: string) =>
-    setValue((prev) => ({
-      ...prev,
-      memberIds: prev.memberIds.includes(id)
-        ? prev.memberIds.filter((x) => x !== id)
-        : [...prev.memberIds, id],
-    }));
+    updateMembers((ids) =>
+      ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id],
+    );
   async function save() {
     setSaving(true);
     setError(null);
@@ -186,17 +188,27 @@ export function GroupDetail({
             {note}
           </p>
         </section>
-        <MemberChecklist
-          title={`选择 ${noun}`}
-          items={items}
-          selected={value.memberIds}
-          pinned={pinned}
-          onToggle={toggleMember}
-          disabled={locked}
-          searchPlaceholder={`搜索 ${hub}…`}
-          searchLabel={searchLabel}
-          emptyText={emptyHub}
-        />
+        {renderMembers ? (
+          renderMembers({
+            selected: value.memberIds,
+            pinned,
+            saved: saved.memberIds,
+            disabled: locked,
+            update: updateMembers,
+          })
+        ) : (
+          <MemberChecklist
+            title={`选择 ${noun}`}
+            items={items}
+            selected={value.memberIds}
+            pinned={pinned}
+            onToggle={toggleMember}
+            disabled={locked}
+            searchPlaceholder={`搜索 ${hub}…`}
+            searchLabel={searchLabel}
+            emptyText={emptyHub ?? ""}
+          />
+        )}
       </div>
     </div>
   );

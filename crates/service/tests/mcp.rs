@@ -75,6 +75,168 @@ fn hub(state: &AppState, id: &str) {
 
 #[test]
 #[serial]
+fn status_returns_the_composed_catalog_without_changing_native_enabled() {
+    let env = Env::new();
+    let state = env.process();
+    hub(&state, "alpha");
+    let path = env.home.path().join(".codex/config.toml");
+    let original = "[mcp_servers.alpha]\ncommand='alpha'\nenabled=false\n";
+    std::fs::write(&path, original).unwrap();
+
+    let status = mcp::status(&state, None).unwrap();
+    let rows = status["catalogRows"].as_array().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["entry"]["id"], "alpha");
+    assert_eq!(rows[0]["managed"], true);
+    assert_eq!(rows[0]["sources"][0]["enabled"], false);
+    assert!(status.get("entries").is_none());
+    assert!(status.get("discovered").is_none());
+    assert_eq!(std::fs::read_to_string(path).unwrap(), original);
+}
+
+#[test]
+#[serial]
+fn merged_native_direct_row_can_be_enabled_without_taking_over_the_original() {
+    let env = Env::new();
+    let state = env.process();
+    hub(&state, "alpha");
+    let path = env.home.path().join(".codex/config.toml");
+    let original = "[mcp_servers.alpha]\ncommand='alpha'\nenabled=true\nargs=[]\nenv={}\n";
+    std::fs::write(&path, original).unwrap();
+    let status = mcp::status(&state, None).unwrap();
+    let rows = status["catalogRows"].as_array().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["sources"][0]["enabled"], true);
+    let id = rows[0]["entry"]["id"].as_str().unwrap().to_owned();
+    mcp::groups::save(
+        &state,
+        Group {
+            id: "dev".into(),
+            name: "Dev".into(),
+            entry_ids: vec![id],
+            sort_order: 0,
+            references: vec![],
+        },
+        &[],
+        None,
+    )
+    .unwrap();
+    mcp::groups::set(&state, None, "codex", "dev", true).unwrap();
+    assert!(env.catalog().active_groups["codex"][0].bindings.is_empty());
+    mcp::groups::set(&state, None, "codex", "dev", false).unwrap();
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
+
+    let disabled = original.replace("enabled=true", "enabled=false");
+    std::fs::write(&path, &disabled).unwrap();
+    let error = mcp::groups::set(&state, None, "codex", "dev", true).unwrap_err();
+    assert!(error.contains("已被手动停用"), "{error}");
+    assert_eq!(std::fs::read_to_string(path).unwrap(), disabled);
+}
+
+#[test]
+#[serial]
+fn original_split_from_a_gateway_keeps_its_identity_through_group_save() {
+    use serde_json::json;
+    let env = Env::new();
+    let state = env.process();
+    let gateway = Entry {
+        id: "gateway".into(),
+        name: "Gateway".into(),
+        mode: "gateway".into(),
+        definition: json!({"type":"stdio","command":"test-mcp"}),
+        ..Default::default()
+    };
+    let server = management::gateway_server(&gateway).unwrap();
+    mcp::entries::save(&state, None, gateway, None, &Placement::default()).unwrap();
+    let dir = mcp::dir(&state);
+    skill_studio_mcp::config::save(
+        &dir,
+        &skill_studio_mcp::config::Config {
+            servers: vec![server],
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let path = env.home.path().join(".claude.json");
+    let original = json!({"mcpServers":{
+        "a-adapter":{"command":"test-studio","args":["--mcp-client","gateway",dir]},
+        "z-original":{"command":"test-mcp"}
+    }})
+    .to_string();
+    std::fs::write(&path, &original).unwrap();
+    let status = mcp::status(&state, None).unwrap();
+    let rows = status["catalogRows"].as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    let row = rows.iter().find(|row| row["managed"] == false).unwrap();
+    assert_eq!(row["entry"]["name"], "z-original");
+    let source_id = row["sources"][0]["id"].as_str().unwrap();
+    let id = row["entry"]["id"].as_str().unwrap();
+    assert_eq!(source_id.strip_prefix("source-"), Some(id));
+    let import = mcp::ImportRef {
+        id: id.into(),
+        definition: row["entry"]["definition"].clone(),
+        source_ids: vec![source_id.into()],
+    };
+    mcp::groups::save(
+        &state,
+        Group {
+            id: "dev".into(),
+            name: "Dev".into(),
+            entry_ids: vec![id.into()],
+            sort_order: 0,
+            references: vec![],
+        },
+        &[import],
+        None,
+    )
+    .unwrap();
+    let catalog = env.catalog();
+    let reference = &catalog.groups[0].references[0];
+    assert_eq!(reference.name, "z-original");
+    assert_eq!(reference.bindings.len(), 1);
+    assert_eq!(reference.bindings[0].key, "z-original");
+    assert_eq!(std::fs::read_to_string(path).unwrap(), original);
+}
+
+#[test]
+#[serial]
+fn references_only_keep_the_locations_in_the_selected_catalog_row() {
+    let env = Env::new();
+    let state = env.process();
+    let path = env.home.path().join(".codex/config.toml");
+    let original = "[mcp_servers.first]\ncommand='alpha'\n[mcp_servers.second]\ncommand='alpha'\n";
+    std::fs::write(&path, original).unwrap();
+    let overview = mcp::overview(&state, None).unwrap();
+    let found = &overview.scanned.discovered[0];
+    let source = found.sources.iter().find(|s| s.key == "second").unwrap();
+    assert_eq!(found.sources.len(), 2);
+    let import = mcp::ImportRef {
+        id: found.id.clone(),
+        definition: skill_studio_mcp::native::canonical(&source.definition, &source.agent),
+        source_ids: vec![source.id.clone()],
+    };
+    mcp::groups::save(
+        &state,
+        Group {
+            id: "dev".into(),
+            name: "Dev".into(),
+            entry_ids: vec![import.id.clone()],
+            sort_order: 0,
+            references: vec![],
+        },
+        &[import],
+        None,
+    )
+    .unwrap();
+    let catalog = env.catalog();
+    let bindings = &catalog.groups[0].references[0].bindings;
+    assert_eq!(bindings.len(), 1);
+    assert_eq!(bindings[0].key, "second");
+    assert_eq!(std::fs::read_to_string(path).unwrap(), original);
+}
+
+#[test]
+#[serial]
 fn provenance_new_studio_entry_survives_group_project_deploy_and_stop() {
     let env = Env::new();
     let state = env.process();
@@ -274,9 +436,11 @@ fn provenance_legacy_entry_stays_unknown_after_edit_deploy_and_stop() {
     }
     mcp::groups::set(&state, None, "codex", "legacy-group", false).unwrap();
     assert!(env.catalog().entries[0].provenance.is_none());
-    assert!(mcp::status(&state, None).unwrap()["entries"][0]
-        .get("provenance")
-        .is_none());
+    assert!(
+        mcp::status(&state, None).unwrap()["catalogRows"][0]["entry"]
+            .get("provenance")
+            .is_none()
+    );
 }
 
 fn group(state: &AppState, id: &str, members: &[&str]) {

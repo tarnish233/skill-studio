@@ -14,7 +14,7 @@ import {
 } from "./mocks/tauri";
 import { setTarget } from "@/lib/api/transport";
 import type { ManagementStatus } from "@/lib/api/mcpManagement";
-import { rows } from "@/lib/api/mcpManagement";
+import { managedMcpRow, originalMcpRow } from "./mocks/mcp";
 
 const p1 = makeProject({ id: "p1", name: "webapp", root: "/work/webapp" });
 const p2 = makeProject({ id: "p2", name: "note", root: "/work/note" });
@@ -23,8 +23,8 @@ const p2 = makeProject({ id: "p2", name: "note", root: "/work/note" });
 function status(): ManagementStatus {
   return {
     running: false,
-    entries: [
-      {
+    catalogRows: [
+      managedMcpRow({
         id: "m1",
         name: "Work",
         mode: "direct",
@@ -43,15 +43,11 @@ function status(): ManagementStatus {
             installed: { type: "stdio", command: "work" },
           },
         ],
-      },
-    ],
-    discovered: [
-      {
+      }),
+      originalMcpRow({
         id: "d1",
         name: "Local only",
-        server: null,
-        issue: null,
-        managedId: null,
+
         sources: [
           {
             id: "s1",
@@ -65,7 +61,7 @@ function status(): ManagementStatus {
             gateway: false,
           },
         ],
-      },
+      }),
     ],
     servers: [],
     scanWarnings: [],
@@ -113,7 +109,7 @@ it("汇总统计：托管接入含项目自己的部署和 Hub 写在项目里�
         claudeLocal: false,
         active: {
           claude: {
-            entries: [s.entries[0]],
+            entries: [s.catalogRows[0].entry],
             bindings: [
               {
                 id: "m1",
@@ -300,7 +296,7 @@ it("保存时别处改过：提示冲突，修改留在页面上；保存成功�
 
 it("指向 Studio 网关的原有配置不能选作成员，并写明原因", async () => {
   setup((s) => {
-    s.discovered[0].sources[0].gateway = true;
+    s.catalogRows[1].sources[0].gateway = true;
   });
   await openDetail("webapp");
   expect(screen.getByRole("checkbox", { name: "Local only" })).toBeDisabled();
@@ -355,48 +351,67 @@ it("MCP 项目卡片按名字生成图标，点卡片进详情", async () => {
   expect(transition(content)).toBe(transition(back));
 });
 
-it("项目写进配置的接入算 Hub 里这个 MCP 的来源，不会另外显示成一条原有配置", () => {
-  const current = status();
-  const entry = current.entries[0];
-  // 写入时 Codex 的 enabled 字段被改过：内容与 Hub 定义不完全一致，只能靠位置认出来
-  const binding = {
-    id: entry.id,
-    agent: "codex",
-    path: "/work/webapp/.codex/config.toml",
-    project: null,
-    key: "work",
-    original: null,
-    installed: { type: "stdio", command: "work", enabled: true },
-  };
-  current.projects = {
-    p1: {
-      root: p1.root,
-      entryIds: [entry.id],
-      groupIds: [],
-      claudeLocal: false,
-      active: { codex: { entries: [entry], bindings: [binding] } },
-    },
-  };
-  current.discovered = [
-    {
-      id: "deployed",
-      name: "work",
-      sources: [
+it("项目选择器直接消费后端目录，不按原配置的启停字段再拆行", async () => {
+  setup((status) => {
+    const source = {
+      ...status.catalogRows[1].sources[0],
+      key: "Work",
+      project: null,
+      path: "/home/u/.claude.json",
+      scope: "用户全局",
+      definition: { command: "work", enabled: false },
+      enabled: false,
+    };
+    status.catalogRows = [managedMcpRow(status.catalogRows[0].entry, [source])];
+  });
+  await openDetail("webapp");
+  const work = await screen.findByRole("checkbox", { name: "Work" });
+  expect(screen.getByRole("img", { name: "来源：Claude Code" })).toBeVisible();
+  fireEvent.click(work);
+  fireEvent.click(screen.getByRole("button", { name: "保存" }));
+  await waitFor(() =>
+    expect(mcpCall("saveProject")).toMatchObject({
+      entryIds: ["m1"],
+      imports: [],
+    }),
+  );
+});
+
+it("项目已有 MCP 不把项目自己的部署列作可纳管原件", async () => {
+  setup((current) => {
+    const entry = { ...current.catalogRows[0].entry, bindings: [] };
+    const binding = {
+      id: entry.id,
+      agent: "codex",
+      path: "/work/webapp/.codex/config.toml",
+      project: null,
+      key: "work",
+      original: null,
+      installed: { type: "stdio", command: "work", enabled: true },
+    };
+    current.projects = {
+      p1: {
+        root: p1.root,
+        entryIds: [entry.id],
+        groupIds: [],
+        claudeLocal: false,
+        active: { codex: { entries: [entry], bindings: [binding] } },
+      },
+    };
+    current.catalogRows = [
+      managedMcpRow(entry, [
         {
           ...binding,
           id: "source",
           scope: "项目",
           enabled: true,
           gateway: false,
-          definition: { ...binding.installed, command: "work --changed" },
+          definition: binding.installed,
         },
-      ],
-      server: null,
-      issue: null,
-      managedId: null,
-    },
-  ];
-  const result = rows(current);
-  expect(result.filter((r) => !r.managed)).toHaveLength(0);
-  expect(result.find((r) => r.entry.id === entry.id)?.sources).toHaveLength(1);
+      ]),
+    ];
+  });
+  await openDetail("webapp");
+  expect(await screen.findByRole("checkbox", { name: "Work" })).toBeChecked();
+  expect(screen.getByText("项目配置中暂无 MCP")).toBeVisible();
 });

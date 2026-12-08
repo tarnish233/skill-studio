@@ -1,4 +1,5 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { managedMcpRows } from "./mocks/mcp";
 import { expect, it } from "vitest";
 import App from "@/App";
 import { GroupsPage } from "@/pages/GroupsPage";
@@ -77,7 +78,7 @@ it("offers every additional Agent on shared group cards and as an Agent view, fo
     method === "list"
       ? {
           running: false,
-          entries: [
+          catalogRows: managedMcpRows([
             {
               id: "one",
               name: "Work",
@@ -88,9 +89,8 @@ it("offers every additional Agent on shared group cards and as an Agent view, fo
               scopes: [],
               bindings: [],
             },
-          ],
+          ]),
           servers: [],
-          discovered: [],
           scanWarnings: [],
           groups: [{ id: "m", name: "开发", entryIds: ["one"], sortOrder: 0 }],
           activeGroups: {},

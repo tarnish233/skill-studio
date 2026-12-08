@@ -58,6 +58,30 @@ pub struct SkillView {
     pub installation: Option<crate::models::config::SkillInstallation>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SkillCatalogKey<'a> {
+    Content(&'a str, &'a str),
+    Source(&'a str),
+}
+
+impl SkillView {
+    /// Same identity as the UI catalog: only comparable, single-payload sources can share a row.
+    pub fn catalog_key(&self) -> SkillCatalogKey<'_> {
+        if self.diagnostics.is_empty()
+            && !self.malformed_frontmatter
+            && !self.skill.content_hash.is_empty()
+            && self
+                .installation
+                .as_ref()
+                .is_none_or(|i| i.variants.is_empty())
+        {
+            SkillCatalogKey::Content(&self.skill.name, &self.skill.content_hash)
+        } else {
+            SkillCatalogKey::Source(&self.skill.id)
+        }
+    }
+}
+
 type RootScans = HashMap<(&'static str, PathBuf), RootScan>;
 
 /// These indexes belong to one read-only scan; write-time ownership checks never use them.

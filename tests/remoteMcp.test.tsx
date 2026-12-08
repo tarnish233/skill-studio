@@ -6,6 +6,7 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it } from "vitest";
+import { managedMcpRow, originalMcpRow } from "./mocks/mcp";
 import App from "@/App";
 import { McpPage } from "@/pages/McpPage";
 import { setTarget } from "@/lib/api/transport";
@@ -26,8 +27,8 @@ const SERVER = "server-a";
 function serverStatus(over: Record<string, unknown> = {}) {
   return {
     running: false,
-    entries: [
-      {
+    catalogRows: [
+      managedMcpRow({
         id: "server-tool",
         name: "Server tool",
         mode: "direct",
@@ -46,16 +47,15 @@ function serverStatus(over: Record<string, unknown> = {}) {
             installed: { url: "https://tools.example/mcp" },
           },
         ],
-      },
-    ],
-    servers: [],
-    discovered: [
-      {
+      }),
+      originalMcpRow({
         id: "shared",
         name: "Shared MCP",
-        server: null,
-        issue: null,
-        managedId: null,
+        definition: {
+          type: "http",
+          url: "https://shared.example/mcp",
+          headers: { Authorization: "Bearer server-token" },
+        },
         sources: [
           {
             id: "src-1",
@@ -72,8 +72,9 @@ function serverStatus(over: Record<string, unknown> = {}) {
             },
           },
         ],
-      },
+      }),
     ],
+    servers: [],
     groups: [],
     activeGroups: {},
     projects: {},

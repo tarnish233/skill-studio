@@ -28,7 +28,6 @@ import {
   useNavigationGuard,
 } from "@/components/common/NavigationGuard";
 import { PageTools } from "@/components/common/PageTools";
-import { SOURCE_LABELS, SourceMark } from "@/components/common/SourceMark";
 import { SummaryStat } from "@/components/common/SummaryBar";
 import { GroupBoard } from "@/components/groups/GroupBoard";
 import { GroupCard } from "@/components/groups/GroupCard";
@@ -41,14 +40,14 @@ import {
   groupCardState,
   type AgentGroupStatus,
 } from "@/components/groups/groupCardState";
-import type { ChecklistItem } from "@/components/projects/MemberChecklist";
+import { SkillMemberChecklist } from "@/components/projects/SkillMemberChecklist";
 import {
   sortedBy,
   useGroupReorder,
   useGroupRunner,
 } from "@/components/groups/useGroupActions";
 import { agentDetection } from "@/lib/agents";
-import { hubSourceIds } from "@/lib/hubCatalog";
+import { distinctSkillIds, skillCatalogIndex } from "@/lib/hubCatalog";
 import { STATUS_LABEL } from "@/lib/linkReport";
 import { isCopyDrifted, isRegistered, needsManualFix } from "@/lib/linkStatus";
 import { formatTokens, sumTokens, tokenIndex, tokenTitle } from "@/lib/tokens";
@@ -138,9 +137,8 @@ function GroupsContent() {
   const usedGroups = groups.filter((g) => inUse.has(g.id)).length;
   // 索引跟着 skills 走：与 ProjectsPage 同一口径，别在每次重渲染时重建一遍
   const tokens = useMemo(() => tokenIndex(skills), [skills]);
+  const skillKeys = useMemo(() => skillCatalogIndex(skills), [skills]);
   const skillName = (id: string) => skills.find((s) => s.id === id)?.name;
-  const agentName = (id: string) =>
-    allAgents.find((a) => a.id === id)?.displayName ?? id;
 
   const { busy, run } = useGroupRunner(invalidateAfterWrite);
   const reorder = useGroupReorder<Group[]>({
@@ -183,7 +181,7 @@ function GroupsContent() {
     return groupCardState({
       statuses,
       used: inUse.has(g.id),
-      memberCount: g.skillIds.length,
+      memberCount: distinctSkillIds(g.skillIds, skillKeys).length,
       missingMembers: g.skillIds.some((id) => !skillName(id)),
       viewAgentId: viewAgent?.id,
     });
@@ -334,20 +332,6 @@ function GroupsContent() {
       if (id && !opened) return;
       setDetail({ key: ++sessions.current, id, opened });
     });
-  const options: ChecklistItem[] = skills.map((s) => ({
-    id: s.id,
-    name: s.name,
-    detail: s.description ?? undefined,
-    title: s.sourcePath,
-    marks: hubSourceIds({
-      key: s.id,
-      skill: s,
-      sources: [s],
-      unavailable: false,
-    }).map((id) => (
-      <SourceMark key={id} id={id} label={SOURCE_LABELS[id] ?? agentName(id)} />
-    )),
-  }));
   const boundProjects = deleting
     ? projects.filter((p) => p.groupIds.includes(deleting.id))
     : [];
@@ -416,11 +400,17 @@ function GroupsContent() {
             noun="skill"
             hub="Skill Hub"
             searchLabel="搜索 Hub skill"
-            options={options}
-            emptyHub="Skill Hub 暂无 skill，请先安装或导入。"
+            renderMembers={(selection) => (
+              <SkillMemberChecklist
+                skills={skills}
+                agents={allAgents}
+                selection={selection}
+              />
+            )}
             describe={(ids) => {
-              const total = sumTokens(tokens, ids).total;
-              return `${ids.length} 个 skill${total > 0 ? ` · ≈ ${formatTokens(total)} tokens` : ""}`;
+              const members = distinctSkillIds(ids, skillKeys);
+              const total = sumTokens(tokens, members).total;
+              return `${members.length} 个 skill${total > 0 ? ` · ≈ ${formatTokens(total)} tokens` : ""}`;
             }}
             state={cardState(current)}
             writesTo={agents
@@ -521,17 +511,16 @@ function GroupsContent() {
           }
         >
           {visible.map((g) => {
-            const rowTokens = sumTokens(tokens, g.skillIds);
+            const members = distinctSkillIds(g.skillIds, skillKeys);
+            const rowTokens = sumTokens(tokens, members);
             return (
               <GroupCard
                 key={g.id}
                 id={g.id}
                 name={g.name}
                 noun="skill"
-                memberCount={g.skillIds.length}
-                members={g.skillIds.map(
-                  (id) => skillName(id) ?? `已缺失：${id}`,
-                )}
+                memberCount={members.length}
+                members={members.map((id) => skillName(id) ?? `已缺失：${id}`)}
                 extraBadges={
                   rowTokens.total > 0 && (
                     <Badge

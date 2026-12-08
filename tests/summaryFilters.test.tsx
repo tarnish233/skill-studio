@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
+import { managedMcpRows, originalMcpRow } from "./mocks/mcp";
 import { afterEach, expect, it, vi } from "vitest";
 import { SummaryFilter, agentOption } from "@/components/common/SummaryBar";
 import { setTarget } from "@/lib/api/transport";
@@ -231,9 +232,8 @@ const managed = (
 });
 const mcpStatus = (over: Partial<ManagementStatus>): ManagementStatus => ({
   running: false,
-  entries: [],
+  catalogRows: [],
   servers: [],
-  discovered: [],
   scanWarnings: [],
   ...over,
 });
@@ -343,12 +343,12 @@ it("MCP Hub：同一套「全部」筛选，再点一次已选中的 Agent 回�
   handlers.set("mcp_request", ({ method }) =>
     method === "list"
       ? mcpStatus({
-          entries: [
+          catalogRows: managedMcpRows([
             managed("alpha", [binding("claude", "/home/u/.claude.json", null)]),
             managed("beta", [
               binding("codex", "/home/u/.codex/config.toml", null),
             ]),
-          ],
+          ]),
         })
       : null,
   );
@@ -433,21 +433,20 @@ it("MCP Hub：「已托管」同样移到右侧，开着时只看托管的，内
   handlers.set("mcp_request", ({ method }) =>
     method === "list"
       ? mcpStatus({
-          entries: [
-            managed("alpha", [binding("claude", "/home/u/.claude.json", null)]),
-            managed(
-              "beta",
-              [binding("codex", "/home/u/.codex/config.toml", null)],
-              "gateway",
-            ),
-          ],
-          discovered: [
-            {
+          catalogRows: [
+            ...managedMcpRows([
+              managed("alpha", [
+                binding("claude", "/home/u/.claude.json", null),
+              ]),
+              managed(
+                "beta",
+                [binding("codex", "/home/u/.codex/config.toml", null)],
+                "gateway",
+              ),
+            ]),
+            originalMcpRow({
               id: "gamma",
               name: "gamma",
-              server: null,
-              issue: null,
-              managedId: null,
               sources: [
                 {
                   id: "gamma-source",
@@ -461,7 +460,7 @@ it("MCP Hub：「已托管」同样移到右侧，开着时只看托管的，内
                   gateway: false,
                 },
               ],
-            },
+            }),
           ],
           builtins: [
             {
@@ -531,7 +530,7 @@ it("MCP 分组：同一套筛选，「全部」视角右侧是在用的分组数
   handlers.set("mcp_request", ({ method }) =>
     method === "list"
       ? mcpStatus({
-          entries: [entry],
+          catalogRows: managedMcpRows([entry]),
           groups: [
             { id: "dev", name: "开发", entryIds: ["one"], sortOrder: 0 },
             { id: "doc", name: "文档", entryIds: ["one"], sortOrder: 1 },
@@ -586,7 +585,7 @@ it("MCP 项目：与分组同一套「按 Agent 查看」，右侧不再重复�
   handlers.set("mcp_request", ({ method }) =>
     method === "list"
       ? mcpStatus({
-          entries: [work],
+          catalogRows: managedMcpRows([work]),
           projects: {
             web: {
               root: "/work/webapp",
@@ -642,23 +641,17 @@ it("服务器上的 MCP Hub：与本机同一套「全部」筛选和右侧统�
   handlers.set("remote_request", ({ method, params }) => {
     if (method === "mcp_request" && params.method === "list")
       return mcpStatus({
-        discovered: [
-          {
+        catalogRows: [
+          originalMcpRow({
             id: "a",
             name: "Alpha MCP",
-            server: null,
-            issue: null,
-            managedId: null,
             sources: [source("codex", "alpha")],
-          },
-          {
+          }),
+          originalMcpRow({
             id: "b",
             name: "Beta MCP",
-            server: null,
-            issue: null,
-            managedId: null,
             sources: [source("opencode", "beta")],
-          },
+          }),
         ],
       });
     if (method === "get_settings") return defaultSettings();

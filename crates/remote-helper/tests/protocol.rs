@@ -677,12 +677,11 @@ fn remote_mcp_is_managed_like_the_desktop_for_direct_connections() {
     // 一览与本机一致：原有配置连同请求头回到桌面，供查看和编辑；服务器上没有网关
     let status = ok(mcp(&mut session, "list", Value::Null));
     assert_eq!(status["running"], false);
-    assert_eq!(status["entries"], json!([]));
-    let shared = status["discovered"]
-        .as_array()
-        .unwrap()
+    let rows = status["catalogRows"].as_array().unwrap();
+    assert!(rows.iter().all(|row| row["managed"] == false));
+    let shared = rows
         .iter()
-        .find(|d| d["name"] == "shared")
+        .find(|row| row["entry"]["name"] == "shared")
         .cloned()
         .unwrap();
     let source = shared["sources"][0].clone();
@@ -707,13 +706,12 @@ fn remote_mcp_is_managed_like_the_desktop_for_direct_connections() {
         }),
     ));
     let status = ok(mcp(&mut session, "list", Value::Null));
-    let adopted = status["entries"]
+    let adopted = &status["catalogRows"]
         .as_array()
         .unwrap()
         .iter()
-        .find(|e| e["id"] == "remote-shared")
-        .cloned()
-        .unwrap();
+        .find(|row| row["managed"] == true && row["entry"]["id"] == "remote-shared")
+        .unwrap()["entry"];
     assert_eq!(adopted["bindings"][0]["agent"], "codex");
     // Windows 的路径用反斜杠：只看文件名与目录，不假设分隔符
     assert!(adopted["bindings"][0]["path"]
@@ -841,11 +839,12 @@ fn remote_mcp_is_managed_like_the_desktop_for_direct_connections() {
     drop(session);
     let mut session = Session::start(root, true);
     let status = ok(mcp(&mut session, "list", Value::Null));
-    let ids: Vec<_> = status["entries"]
+    let ids: Vec<_> = status["catalogRows"]
         .as_array()
         .unwrap()
         .iter()
-        .map(|e| e["id"].as_str().unwrap().to_string())
+        .filter(|row| row["managed"] == true)
+        .map(|row| row["entry"]["id"].as_str().unwrap().to_string())
         .collect();
     assert_eq!(ids.len(), 2, "{status}");
     assert!(ids.contains(&"remote-shared".to_string()) && ids.contains(&"remote-tool".to_string()));

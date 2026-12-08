@@ -125,9 +125,8 @@ it("allows Harness Skill management in settings without exposing it as an MCP cl
     method === "list"
       ? {
           running: false,
-          entries: [],
+          catalogRows: [],
           servers: [],
-          discovered: [],
           scanWarnings: [],
           groups: [{ id: "m", name: "MCP", entryIds: [], sortOrder: 0 }],
           activeGroups: {},

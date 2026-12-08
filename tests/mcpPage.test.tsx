@@ -10,14 +10,19 @@ import { toast } from "sonner";
 import App from "@/App";
 import { McpPage } from "@/pages/McpPage";
 import { calls, handlers, defaultSettings } from "./mocks/tauri";
+import { managedMcpRow, managedMcpRows, originalMcpRow } from "./mocks/mcp";
+import {
+  managementApi,
+  type ManagedMcp,
+  type McpRow,
+} from "@/lib/api/mcpManagement";
 import { renderWithProviders } from "./utils/render";
 import { setTarget } from "@/lib/api/transport";
 
 const empty = {
   running: false,
-  entries: [],
+  catalogRows: [],
   servers: [],
-  discovered: [],
   scanWarnings: [],
 };
 const methods = () =>
@@ -142,6 +147,16 @@ it("parses pasted configurations in the unified add flow and lets users choose a
     params: { entry: { definition: { startup_timeout_sec: 120 } } },
   });
 });
+it("reports a protocol mismatch instead of rebuilding a catalog from an old response", async () => {
+  handlers.set("mcp_request", () => ({
+    running: false,
+    entries: [],
+    discovered: [],
+    servers: [],
+  }));
+  await expect(managementApi.list()).rejects.toThrow("MCP 目录协议不一致");
+});
+
 it("hides URL credentials on MCP cards and detail headings without changing the editable value", async () => {
   const url =
     "https://user:sk_ui_password@example.com/mcp?token=sk_ui_query&sk_ui_bare";
@@ -149,7 +164,7 @@ it("hides URL credentials on MCP cards and detail headings without changing the 
     method === "list"
       ? {
           ...empty,
-          entries: [
+          catalogRows: managedMcpRows([
             {
               id: "private-url",
               name: "Private URL",
@@ -160,7 +175,7 @@ it("hides URL credentials on MCP cards and detail headings without changing the 
               scopes: [],
               bindings: [],
             },
-          ],
+          ]),
         }
       : null,
   );
@@ -186,26 +201,19 @@ it("shows a Pi project override on the managed server instead of a second card",
     method === "list"
       ? {
           ...empty,
-          entries: [
-            {
-              id: "managed-id",
-              name: "hf-mcp-server",
-              mode: "gateway",
-              definition: { type: "http", url: "https://huggingface.co/mcp" },
-              oauth: false,
-              clientId: null,
-              scopes: [],
-              bindings: [],
-            },
-          ],
-          discovered: [
-            {
-              id: "found",
-              name: "hf-mcp-server",
-              server: null,
-              managedId: "managed-id",
-              issue: null,
-              sources: [
+          catalogRows: [
+            managedMcpRow(
+              {
+                id: "managed-id",
+                name: "hf-mcp-server",
+                mode: "gateway",
+                definition: { type: "http", url: "https://huggingface.co/mcp" },
+                oauth: false,
+                clientId: null,
+                scopes: [],
+                bindings: [],
+              },
+              [
                 {
                   id: "source-pi",
                   agent: "pi",
@@ -229,7 +237,7 @@ it("shows a Pi project override on the managed server instead of a second card",
                   ],
                 },
               ],
-            },
+            ),
           ],
         }
       : method === "gatewayCheck"
@@ -251,13 +259,10 @@ it("allows managing discovered client extensions directly, but blocks incompatib
     method === "list"
       ? {
           ...empty,
-          discovered: [
-            {
+          catalogRows: [
+            originalMcpRow({
               id: "found",
               name: "Tools",
-              server: null,
-              managedId: null,
-              issue: "暂不支持 startup_timeout_sec",
               sources: [
                 {
                   id: "source-found",
@@ -271,7 +276,7 @@ it("allows managing discovered client extensions directly, but blocks incompatib
                   definition,
                 },
               ],
-            },
+            }),
           ],
         }
       : method === "gatewayCheck"
@@ -358,7 +363,7 @@ it("explains that SSE must be tested in the Agent without marking it failed", as
     method === "list"
       ? {
           ...empty,
-          entries: [
+          catalogRows: managedMcpRows([
             {
               id: "sse",
               name: "SSE service",
@@ -369,7 +374,7 @@ it("explains that SSE must be tested in the Agent without marking it failed", as
               clientId: null,
               scopes: [],
             },
-          ],
+          ]),
         }
       : null,
   );
@@ -417,13 +422,10 @@ it("adopts discovered MCP sources through the card action without adding new tar
     method === "list"
       ? {
           ...empty,
-          discovered: [
-            {
+          catalogRows: [
+            originalMcpRow({
               id: "source-row",
               name: "Tools",
-              managedId: null,
-              server: null,
-              issue: null,
               sources: [
                 {
                   id: "s1",
@@ -437,7 +439,7 @@ it("adopts discovered MCP sources through the card action without adding new tar
                   definition,
                 },
               ],
-            },
+            }),
           ],
         }
       : null,
@@ -464,7 +466,7 @@ it("adopts discovered MCP sources through the card action without adding new tar
   });
 });
 
-const managedTools = {
+const managedTools: ManagedMcp = {
   id: "managed",
   name: "Tools",
   mode: "direct",
@@ -490,7 +492,7 @@ it.each([true, false])(
   async (restore) => {
     handlers.set("mcp_request", ({ method }) =>
       method === "list"
-        ? { ...empty, entries: [managedTools] }
+        ? { ...empty, catalogRows: managedMcpRows([managedTools]) }
         : method === "removeEntry"
           ? { removed: 1, foreign: [] }
           : null,
@@ -521,7 +523,7 @@ it("deletes a managed MCP another program rewrote, naming the connection it left
   const warning = vi.spyOn(toast, "warning");
   handlers.set("mcp_request", ({ method }) =>
     method === "list"
-      ? { ...empty, entries: [managedTools] }
+      ? { ...empty, catalogRows: managedMcpRows([managedTools]) }
       : method === "removeEntry"
         ? {
             removed: 0,
@@ -559,13 +561,10 @@ it("deletes an unmanaged source only after confirmation, retaining its snapshot"
     method === "list"
       ? {
           ...empty,
-          discovered: [
-            {
+          catalogRows: [
+            originalMcpRow({
               id: "source-row",
               name: "Tools",
-              managedId: null,
-              server: null,
-              issue: null,
               sources: [
                 {
                   id: "s1",
@@ -579,7 +578,7 @@ it("deletes an unmanaged source only after confirmation, retaining its snapshot"
                   definition,
                 },
               ],
-            },
+            }),
           ],
         }
       : null,
@@ -600,7 +599,7 @@ it("deletes an unmanaged source only after confirmation, retaining its snapshot"
 
 it("reveals login only after the upstream requests authorization, then shows tools after login", async () => {
   let authenticated = false;
-  const entry = {
+  const entry: ManagedMcp = {
     id: "auto-auth",
     name: "Auto Auth",
     mode: "gateway",
@@ -611,7 +610,8 @@ it("reveals login only after the upstream requests authorization, then shows too
     bindings: [],
   };
   handlers.set("mcp_request", ({ method }) => {
-    if (method === "list") return { ...empty, running: true, entries: [entry] };
+    if (method === "list")
+      return { ...empty, running: true, catalogRows: managedMcpRows([entry]) };
     if (method === "test")
       return authenticated ? [{ name: "echo" }] : { authRequired: true };
     if (method === "loginStatus")
@@ -641,7 +641,7 @@ it("reveals login only after the upstream requests authorization, then shows too
 });
 
 it("shows authorization needed when an Agent connection detected it", async () => {
-  const entry = {
+  const entry: ManagedMcp = {
     id: "agent-auth",
     name: "Agent Auth",
     mode: "gateway",
@@ -656,7 +656,7 @@ it("shows authorization needed when an Agent connection detected it", async () =
       ? {
           ...empty,
           running: true,
-          entries: [entry],
+          catalogRows: managedMcpRows([entry]),
           servers: [{ id: entry.id, authRequired: true }],
         }
       : null,
@@ -719,7 +719,7 @@ it("hides builtin cards by default", async () => {
   expect(await screen.findByText("MCP Hub 还没有发现服务")).toBeInTheDocument();
 });
 
-const work = {
+const work: ManagedMcp = {
   id: "work",
   name: "Work",
   mode: "direct" as const,
@@ -730,12 +730,9 @@ const work = {
   bindings: [],
 };
 const toolsDefinition = { type: "stdio", command: "tools" };
-const toolsSource = {
+const toolsSource = originalMcpRow({
   id: "found",
   name: "Tools",
-  server: null,
-  managedId: null,
-  issue: null,
   sources: [
     {
       id: "s1",
@@ -749,21 +746,30 @@ const toolsSource = {
       definition: toolsDefinition,
     },
   ],
-};
+});
+
 /** Hub 记下保存过的服务，之后的读取能看到它，和真实后端一样 */
-function hub(
-  initial: { entries?: { id: string }[]; discovered?: unknown[] } = {},
-  saveError?: string,
-) {
-  let entries = [...(initial.entries ?? [])];
+function hub(initial: McpRow[] = [], saveError?: string) {
+  let catalogRows = [...initial];
   handlers.set("mcp_request", ({ method, params }) => {
-    if (method === "list")
-      return { ...empty, entries, discovered: initial.discovered ?? [] };
+    if (method === "list") return { ...empty, catalogRows };
     if (method === "gatewayCheck") return { issue: null };
     if (method === "saveEntry") {
       if (saveError) throw new Error(saveError);
-      const entry = (params as { entry: { id: string } }).entry;
-      entries = [...entries.filter((e) => e.id !== entry.id), entry];
+      const { entry, sources = [] } = params as {
+        entry: ManagedMcp;
+        sources?: { id: string }[];
+      };
+      const prior = catalogRows.find((row) => row.entry.id === entry.id);
+      const adopted = catalogRows
+        .flatMap((row) => row.sources)
+        .filter((source) => sources.some((ref) => ref.id === source.id));
+      catalogRows = catalogRows.filter(
+        (row) =>
+          row.entry.id !== entry.id &&
+          !row.sources.some((source) => adopted.includes(source)),
+      );
+      catalogRows.push(managedMcpRow(entry, prior?.sources ?? adopted));
     }
     return null;
   });
@@ -778,7 +784,7 @@ const saves = () =>
     .map((c) => (c.args as { params: Record<string, unknown> }).params);
 
 it("点卡片在页内展开整页：改了才能保存，保存后留在这一页；有修改时先不能测试连接", async () => {
-  hub({ entries: [work] });
+  hub(managedMcpRows([work]));
   const success = vi.spyOn(toast, "success");
   renderWithProviders(<McpPage />);
   fireEvent.click(await screen.findByRole("button", { name: "编辑 Work" }));
@@ -808,7 +814,7 @@ it("点卡片在页内展开整页：改了才能保存，保存后留在这一�
 });
 
 it("保存失败时原因写在标题栏下方，修改保留；这时返回要先确认", async () => {
-  hub({ entries: [work] }, "配置已被其他程序修改");
+  hub(managedMcpRows([work]), "配置已被其他程序修改");
   renderWithProviders(<McpPage />);
   fireEvent.click(await screen.findByRole("button", { name: "编辑 Work" }));
   fireEvent.change(await screen.findByLabelText("名称"), {
@@ -827,7 +833,7 @@ it("保存失败时原因写在标题栏下方，修改保留；这时返回要�
 });
 
 it("原有配置另存到 Hub 后转到新服务的整页，原有配置不动", async () => {
-  hub({ discovered: [toolsSource] });
+  hub([toolsSource]);
   renderWithProviders(<McpPage />);
   fireEvent.click(await screen.findByRole("button", { name: "编辑 Tools" }));
   expect(
@@ -848,7 +854,7 @@ it("原有配置另存到 Hub 后转到新服务的整页，原有配置不动",
 });
 
 it("原有配置在整页里托管到 Hub：确认后转到托管后的这一项", async () => {
-  hub({ discovered: [toolsSource] });
+  hub([toolsSource]);
   renderWithProviders(<McpPage />);
   fireEvent.click(await screen.findByRole("button", { name: "编辑 Tools" }));
   fireEvent.click(await screen.findByRole("button", { name: "托管到 Hub" }));

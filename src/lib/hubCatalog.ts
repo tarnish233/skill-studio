@@ -8,6 +8,34 @@ export interface HubCard {
   unavailable: boolean;
 }
 
+export const skillSourceKey = (id: string) => `source:${id}`;
+
+export function skillCatalogKey(skill: SkillView): string {
+  return !skill.installation?.variants?.length &&
+    !skill.diagnostics?.length &&
+    !skill.malformedFrontmatter &&
+    skill.contentHash
+    ? JSON.stringify([skill.name, skill.contentHash])
+    : skillSourceKey(skill.id);
+}
+
+export function skillCatalogIndex(skills: SkillView[]) {
+  return new Map(skills.map((skill) => [skill.id, skillCatalogKey(skill)]));
+}
+
+export function distinctSkillIds(
+  ids: string[],
+  keys: ReadonlyMap<string, string>,
+): string[] {
+  const seen = new Set<string>();
+  return ids.filter((id) => {
+    const key = keys.get(id) ?? skillSourceKey(id);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
 /** Display aggregation only. Source IDs and filesystem ownership stay unchanged. */
 export function hubCatalog(skills: SkillView[]): HubCard[] {
   const cards = new Map<string, HubCard>();
@@ -15,13 +43,7 @@ export function hubCatalog(skills: SkillView[]): HubCard[] {
     a.sourcePath.localeCompare(b.sourcePath),
   )) {
     const unavailable = !!skill.diagnostics?.length;
-    const key =
-      !skill.installation?.variants?.length &&
-      !unavailable &&
-      !skill.malformedFrontmatter &&
-      skill.contentHash
-        ? JSON.stringify([skill.name, skill.contentHash])
-        : `source:${skill.id}`;
+    const key = skillCatalogKey(skill);
     const card = cards.get(key);
     if (card) card.sources.push(skill);
     else cards.set(key, { key, skill, sources: [skill], unavailable });

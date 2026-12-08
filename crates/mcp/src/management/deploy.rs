@@ -219,14 +219,23 @@ pub(super) fn deploy(
                 || owned_before
                     .iter()
                     .any(|b| here(b) && b.key == key && b.installed == *value);
-            if !tracked
-                && entry.mode == "direct"
-                && native::canonical(value, agent_id) == entry.definition
-            {
-                continue;
-            }
-            if !tracked && native::canonical(value, agent_id) != entry.definition {
-                bail!("MCP「{key}」存在不同的同名配置，请先在 Hub 核对");
+            if !tracked {
+                let direct = entry.mode == "direct";
+                let equivalent = if direct {
+                    // Both definitions run at this target, so relative paths have the same scope.
+                    native::connection_key(value, agent_id).definition
+                        == native::connection_key(&entry.definition, "claude").definition
+                } else {
+                    // Gateway deployments keep their strict replacement rules.
+                    native::canonical(value, agent_id) == entry.definition
+                };
+                if !equivalent {
+                    bail!("MCP「{key}」存在不同的同名配置，请先在 Hub 核对");
+                }
+                if direct {
+                    // Leave an equivalent native original in place without taking ownership.
+                    continue;
+                }
             }
         }
         let mut installed = if entry.mode == "gateway" {

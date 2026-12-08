@@ -36,7 +36,7 @@ import {
 import { PageTools } from "@/components/common/PageTools";
 import { SkillBackups } from "@/components/common/SkillBackups";
 import { useSkillPreview } from "@/components/common/SkillPreview";
-import { SOURCE_LABELS, SourceMark } from "@/components/common/SourceMark";
+import { SourceMark } from "@/components/common/SourceMark";
 import {
   SummaryBar,
   SummaryEnd,
@@ -58,6 +58,8 @@ import {
 } from "@/components/projects/projectLabels";
 import { ProjectCreateDialog } from "@/components/projects/ProjectCreateDialog";
 import { ProjectDetailHeader } from "@/components/projects/ProjectDetailHeader";
+import { renderProjectSkillInventory } from "@/components/projects/ProjectSkillInventory";
+import { SkillMemberChecklist } from "@/components/projects/SkillMemberChecklist";
 import {
   useAgents,
   useInvalidateAfterWrite,
@@ -74,7 +76,7 @@ import {
   MCP_STATUS_STALE_TIME,
 } from "@/lib/api/mcpManagement";
 import type { ProjectLocalSkill } from "@/lib/api/projects";
-import { hubSourceIds } from "@/lib/hubCatalog";
+import { distinctSkillIds, skillCatalogIndex } from "@/lib/hubCatalog";
 import { queryKeys } from "@/lib/queryKeys";
 import {
   formatTokens,
@@ -83,7 +85,6 @@ import {
   tokenIndex,
   tokenTitle,
 } from "@/lib/tokens";
-import { sameMembers } from "@/lib/utils";
 import type { LinkMode, LinkReport, ProjectBinding } from "@/types";
 
 /** 启停后的提示：skill 要在 Agent 里重新加载或新开会话才生效 */
@@ -147,6 +148,7 @@ function ProjectsContent() {
     save: projectsApi.reorder,
   });
   const tokens = useMemo(() => tokenIndex(skills), [skills]);
+  const skillKeys = useMemo(() => skillCatalogIndex(skills), [skills]);
   const skillName = (id: string) => skills.find((s) => s.id === id)?.name;
   const deployed = (p: ProjectBinding) => !!p.deployment;
   const mcpActive = (p: ProjectBinding) =>
@@ -163,7 +165,10 @@ function ProjectsContent() {
     const deployment = p.deployment;
     const changed =
       !!deployment &&
-      (deployment.stale || !sameMembers(deployment.skillIds, existing));
+      (deployment.stale ||
+        deployment.skillIds.some((id) => !existing.includes(id)) ||
+        distinctSkillIds(deployment.skillIds, skillKeys).length !==
+          distinctSkillIds(existing, skillKeys).length);
     const badges: GroupCardState["badges"] = [];
     if (active) {
       badges.push(
@@ -344,7 +349,10 @@ function ProjectsContent() {
           }
         >
           {visible.map((p) => {
-            const members = projectSkillIds(p, groups);
+            const members = distinctSkillIds(
+              projectSkillIds(p, groups),
+              skillKeys,
+            );
             const rowTokens = sumTokens(tokens, members);
             const state = cardState(p);
             const locked = state.unsupported || state.used || mcpActive(p);
@@ -545,6 +553,7 @@ function ProjectDetail({
   const { data: agents = [] } = useAgents();
   const { data: skills = [] } = useSkills();
   const { data: groups = [] } = useGroups();
+  const skillKeys = useMemo(() => skillCatalogIndex(skills), [skills]);
   const gitignore = useWriteProjectGitignore();
   const [pending, setPending] = useState<string | null>(null);
   const [writing, setWriting] = useState(false);
@@ -591,19 +600,19 @@ function ProjectDetail({
       setPending(null);
     }
   }
-  const toggleMember = (key: "skillIds" | "groupIds", id: string) =>
+  const toggleGroup = (id: string) =>
     setValue((prev) => ({
       ...prev,
-      [key]: prev[key].includes(id)
-        ? prev[key].filter((x) => x !== id)
-        : [...prev[key], id],
+      groupIds: prev.groupIds.includes(id)
+        ? prev.groupIds.filter((x) => x !== id)
+        : [...prev.groupIds, id],
     }));
-  const variantIssue = (skill: (typeof skills)[number]) => {
-    const variants = skill.installation?.variants;
-    return variants?.length && !variants.some((v) => v.key === "generic")
-      ? "没有可用于项目共享的通用版"
-      : undefined;
-  };
+
+  const collectedOrigins = (localSkills.data ?? []).flatMap((skill) =>
+    !skill.managed && !skill.disabled && skill.sourceSkillId
+      ? [skill.sourceSkillId]
+      : [],
+  );
   async function save() {
     setWriting(true);
     setError(null);
@@ -689,7 +698,7 @@ function ProjectDetail({
               项目目录中暂无 skill
             </p>
           )}
-          {localSkills.data?.map((skill) => (
+          {renderProjectSkillInventory(localSkills.data, (skill) => (
             <ListItemRow
               key={skill.path}
               onPreview={() =>
@@ -873,58 +882,51 @@ function ProjectDetail({
         {groups.length > 0 && (
           <MemberChecklist
             title="绑定分组"
-            items={groups.map((g) => ({
-              id: g.id,
-              name: g.name,
-              detail:
-                g.skillIds
-                  .map(
-                    (id) =>
-                      skills.find((s) => s.id === id)?.name ?? `已缺失：${id}`,
-                  )
-                  .join(" · ") || "尚未选择 skill",
-              badge: `${g.skillIds.length} 个`,
-            }))}
+            items={groups.map((g) => {
+              const members = distinctSkillIds(g.skillIds, skillKeys);
+              return {
+                id: g.id,
+                name: g.name,
+                detail:
+                  members
+                    .map(
+                      (id) =>
+                        skills.find((s) => s.id === id)?.name ??
+                        `已缺失：${id}`,
+                    )
+                    .join(" · ") || "尚未选择 skill",
+                badge: `${members.length} 个`,
+              };
+            })}
             selected={value.groupIds}
             pinned={pinned.groupIds}
-            onToggle={(id) => toggleMember("groupIds", id)}
+            onToggle={toggleGroup}
             disabled={locked}
             emptyText="还没有分组"
           />
         )}
 
-        <MemberChecklist
-          title="单独绑定 skill"
-          items={[
-            ...skills.map((s) => ({
-              id: s.id,
-              name: s.name,
-              detail: s.description ?? undefined,
-              title: s.sourcePath,
-              marks: hubSourceIds({
-                key: s.id,
-                skill: s,
-                sources: [s],
-                unavailable: false,
-              }).map((id) => (
-                <SourceMark
-                  key={id}
-                  id={id}
-                  label={SOURCE_LABELS[id] ?? agentName(id)}
-                />
-              )),
-              disabledReason: variantIssue(s) || undefined,
-            })),
-            ...value.skillIds
-              .filter((id) => !skills.some((s) => s.id === id))
-              .map((id) => ({ id, name: `已缺失：${id}` })),
-          ]}
-          selected={value.skillIds}
-          pinned={pinned.skillIds}
-          onToggle={(id) => toggleMember("skillIds", id)}
-          disabled={locked}
-          searchPlaceholder="搜索 skill…"
-          emptyText="Skill Hub 暂无 skill，请先安装或导入。"
+        <SkillMemberChecklist
+          project
+          skills={skills}
+          agents={agents}
+          scanningOrigins={localSkills.isPending}
+          originalSources={collectedOrigins}
+          preferred={projectSkillIds(
+            { skillIds: [], groupIds: value.groupIds },
+            groups,
+          )}
+          selection={{
+            selected: value.skillIds,
+            pinned: pinned.skillIds,
+            saved: saved.skillIds,
+            disabled: locked,
+            update: (change) =>
+              setValue((prev) => ({
+                ...prev,
+                skillIds: change(prev.skillIds),
+              })),
+          }}
         />
       </div>
       {previewDialog}

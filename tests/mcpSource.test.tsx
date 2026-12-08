@@ -1,4 +1,5 @@
 import { screen } from "@testing-library/react";
+import { managedMcpRow } from "./mocks/mcp";
 import { expect, it } from "vitest";
 import { McpPage } from "@/pages/McpPage";
 import {
@@ -39,18 +40,8 @@ function renderMcp(value: ManagedMcp, sources: McpSource[]) {
     method === "list"
       ? {
           running: false,
-          entries: [value],
+          catalogRows: [managedMcpRow(value, sources)],
           servers: [],
-          discovered: [
-            {
-              id: "found",
-              name: "sample",
-              server: null,
-              managedId: value.id,
-              issue: null,
-              sources,
-            },
-          ],
           scanWarnings: [],
         }
       : null,

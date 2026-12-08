@@ -4,7 +4,7 @@ use serial_test::serial;
 use skill_studio_core::{
     models::{
         project::{ProjectBinding, ProjectSelection},
-        skill::LinkMode,
+        skill::{skill_id_for, LinkMode},
     },
     services::{project_write::project_deployment, scanner},
 };
@@ -391,7 +391,10 @@ fn project_reuses_a_collected_backlink_without_claiming_it() {
         0
     );
     let target = root.join(".claude/skills/demo");
-    let mut members = selection(vec![skill.id.clone()], &[]);
+    let other_source = env.write_simple_skill(&env.agents_skills(), "demo");
+    let mut members = selection(vec![skill_id_for(&other_source), skill.id.clone()], &[]);
+    // Prefer the collected source over an equivalent source listed first, without
+    // taking ownership of its original entry.
     // With two links to one source, the local scan must still distinguish the original entry.
     members.link_mode = LinkMode::Symlink;
     let report = studio
@@ -406,6 +409,13 @@ fn project_reuses_a_collected_backlink_without_claiming_it() {
     let entries = studio.project_local_skills(&config, project).unwrap();
     let original_entry = entries.iter().find(|e| e.entry.path == original).unwrap();
     assert!(original_entry.collected && !original_entry.managed);
+    assert_eq!(
+        original_entry.source_skill_id.as_deref(),
+        Some(skill.id.as_str())
+    );
+    let managed = entries.iter().find(|e| e.entry.path == target).unwrap();
+    assert!(managed.managed);
+    assert_eq!(managed.source_skill_id, original_entry.source_skill_id);
 
     fs::remove_file(&original).unwrap();
     let other = env.write_simple_skill(&env.hub(), "other");
@@ -491,6 +501,75 @@ fn project_sharing_is_independent_of_global_agent_management() {
     assert!(root.join(".agents/skills/demo/SKILL.md").is_file());
     assert!(root.join(".claude/skills/demo/SKILL.md").is_file());
     assert_eq!(c.projects[0].managed_entries.len(), 2);
+}
+
+#[test]
+#[serial]
+fn equal_sources_from_two_groups_share_one_deployment_until_they_diverge() {
+    let env = Env::new();
+    let studio = env.studio();
+    let mut config = studio.load_config().unwrap();
+    let a = env.write_simple_skill(&env.hub(), "demo");
+    let b = env.write_simple_skill(&env.agents_skills(), "demo");
+    let (id_a, id_b) = (skill_id_for(&a), skill_id_for(&b));
+    for (group, id) in [("a", &id_a), ("b", &id_b)] {
+        studio
+            .save_group(&mut config, group.into(), group, vec![id.clone()])
+            .unwrap();
+    }
+    let root = env.path().join("project");
+    fs::create_dir(&root).unwrap();
+    config
+        .projects
+        .push(ProjectBinding::new("p".into(), "P".into(), root.clone()));
+    let report = studio
+        .write_project(&mut config, "p", Some(selection(vec![], &["a", "b"])))
+        .unwrap();
+    assert_eq!(report.success.len(), 2);
+    assert_eq!(
+        project_deployment(&config.projects[0])
+            .unwrap()
+            .skill_ids
+            .as_slice(),
+        std::slice::from_ref(&id_a)
+    );
+    // Implicit group order changes leave the deployment on A.
+    studio
+        .write_project(&mut config, "p", Some(selection(vec![], &["b", "a"])))
+        .unwrap();
+    assert_eq!(
+        project_deployment(&config.projects[0])
+            .unwrap()
+            .skill_ids
+            .as_slice(),
+        std::slice::from_ref(&id_a)
+    );
+    // A direct source switch wins even if a bound group still uses A.
+    let changed = studio
+        .write_project(
+            &mut config,
+            "p",
+            Some(selection(vec![id_b.clone()], &["a", "b"])),
+        )
+        .unwrap();
+    assert_eq!(changed.success.len(), 2);
+    assert!(changed.success.iter().all(|write| write.skill_id == id_b));
+    assert_eq!(
+        config.projects[0].skill_ids.as_slice(),
+        std::slice::from_ref(&id_b)
+    );
+    assert_eq!(
+        project_deployment(&config.projects[0]).unwrap().skill_ids,
+        [id_b]
+    );
+
+    let shared = root.join(".agents/skills/demo/SKILL.md");
+    let before = fs::read(&shared).unwrap();
+    fs::write(a.join("notes.txt"), "different").unwrap();
+    let error = studio.write_project(&mut config, "p", None).unwrap_err();
+    assert!(error.to_string().contains("内容不同"), "{error}");
+    assert_eq!(fs::read(&shared).unwrap(), before);
+    assert_eq!(config.projects[0].managed_entries.len(), 2);
 }
 
 #[test]

@@ -8,8 +8,9 @@ use skill_studio_core::models::project::ProjectBinding;
 use skill_studio_core::models::same_members;
 use skill_studio_core::models::skill::LinkStatus;
 use skill_studio_core::services::project_write::project_deployment;
-use skill_studio_core::services::studio::{AgentSkillState, SkillView};
+use skill_studio_core::services::studio::{AgentSkillState, SkillCatalogKey, SkillView};
 use skill_studio_service::state::AppState;
+use std::collections::HashSet;
 
 use crate::error::CliError;
 use crate::report::{agent_name, list};
@@ -242,6 +243,19 @@ pub fn project_members(config: &AppConfig, project: &ProjectBinding) -> Vec<Stri
     ids
 }
 
+fn project_member_keys<'a>(data: &'a Data, ids: &'a [String]) -> HashSet<SkillCatalogKey<'a>> {
+    ids.iter()
+        .map(|id| {
+            data.skill(id)
+                .map_or(SkillCatalogKey::Source(id), SkillView::catalog_key)
+        })
+        .collect()
+}
+
+pub fn project_member_count(data: &Data, project: &ProjectBinding) -> usize {
+    project_member_keys(data, &project_members(&data.config, project)).len()
+}
+
 #[derive(serde::Serialize)]
 pub struct ProjectState {
     pub pending: Vec<&'static str>,
@@ -258,7 +272,9 @@ pub fn project_state(data: &Data, project: &ProjectBinding) -> Option<ProjectSta
     if deployment.stale {
         pending.push("Hub 里的源已更新，副本过期");
     }
-    if !same_members(&deployment.skill_ids, &existing) {
+    if deployment.skill_ids.iter().any(|id| !existing.contains(id))
+        || project_member_keys(data, &deployment.skill_ids) != project_member_keys(data, &existing)
+    {
         pending.push("成员已变化");
     }
     Some(ProjectState {

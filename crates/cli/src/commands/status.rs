@@ -277,7 +277,7 @@ pub fn status(ctx: &Ctx) -> Result<Report, CliError> {
     }
     let mut project_json = Vec::new();
     for project in &data.config.projects {
-        let members = view::project_members(&data.config, project).len();
+        let members = view::project_member_count(&data, project);
         let _ = writeln!(
             text,
             "  {} · {} · {members} 个 skill · {}",

@@ -1,15 +1,15 @@
-use super::{scanner, studio::Studio};
+use super::{project_write::collected_backlink, scanner, studio::Studio};
 use crate::{
     fs::paths,
     models::{
         config::AppConfig,
-        project::{scan_roots, ProjectBinding},
-        skill::Skill,
+        project::{scan_roots, ProjectBinding, PROJECT_DEPLOYMENT_DIRS},
+        skill::{skill_id_for, Skill},
     },
     Error, Result,
 };
 use std::{
-    collections::HashSet,
+    collections::HashMap,
     path::{Path, PathBuf},
 };
 
@@ -20,6 +20,9 @@ pub struct ProjectLocalSkill {
     pub entry: scanner::ScannedEntry,
     pub collected: bool,
     pub managed: bool,
+    /// Identity from a deployment record or a verified collection backlink, never inferred by name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_skill_id: Option<String>,
     pub disabled: bool,
     pub storage_path: PathBuf,
     pub tokens: crate::models::skill::TokenEstimate,
@@ -32,7 +35,22 @@ impl Studio {
         project: &ProjectBinding,
     ) -> Result<Vec<ProjectLocalSkill>> {
         let mut entries = self.scan_project_locals(config, project)?;
+        let deployment_roots = PROJECT_DEPLOYMENT_DIRS.map(|(dir, _)| project.root.join(dir));
         for item in &mut entries {
+            if item.collected
+                && !item.managed
+                && !item.disabled
+                && deployment_roots.contains(&item.entry.root)
+                && matches!(item.entry.kind, scanner::EntryKind::Link { .. })
+            {
+                item.source_skill_id =
+                    scanner::link_destination(&item.entry.path)
+                        .ok()
+                        .and_then(|target| {
+                            let id = skill_id_for(&target);
+                            collected_backlink(config, &id, &target, &item.entry.path).then_some(id)
+                        });
+            }
             item.tokens = super::tokens::estimate_skill(&item.storage_path);
         }
         Ok(entries)
@@ -85,15 +103,15 @@ impl Studio {
             });
         }
         let entry_key = |p: &Path| paths::comparable_path_key(&paths::physical_entry_path(p));
-        let owned: HashSet<_> = project
+        let owned: HashMap<_, _> = project
             .managed_entries
             .iter()
-            .map(|e| entry_key(&e.target_path))
+            .map(|e| (entry_key(&e.target_path), &e.skill_id))
             .collect();
         Ok(entries
             .into_iter()
             .map(|entry| {
-                let managed = owned.contains(&entry_key(&entry.path));
+                let deployed_id = owned.get(&entry_key(&entry.path)).copied();
                 let source = match &entry.kind {
                     scanner::EntryKind::Link { .. } => Some(entry.path.as_path()),
                     scanner::EntryKind::ManagedCopy { source_path, .. } => {
@@ -116,7 +134,8 @@ impl Studio {
                     storage_path,
                     entry,
                     collected,
-                    managed,
+                    managed: deployed_id.is_some(),
+                    source_skill_id: deployed_id.cloned(),
                 }
             })
             .collect())

@@ -16,6 +16,9 @@ use std::{
     time::Duration,
 };
 
+mod catalog_rows;
+pub use catalog_rows::{catalog_rows, CatalogRow};
+
 /// 只读查看时遇到没写完的 MCP 写入：不读半截的状态
 pub const PENDING: &str =
     "MCP 有一项写入还没完成，请先打开 Skill Studio 完成恢复（或运行任一修改命令），再查看";

@@ -1,4 +1,5 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { managedMcpRows, originalMcpRow } from "./mocks/mcp";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { toast } from "sonner";
 import { GroupsPage } from "@/pages/GroupsPage";
@@ -278,9 +279,8 @@ const mcpBoard: Board = {
     status = {
       running: false,
       servers: [],
-      discovered: [],
       scanWarnings: [],
-      entries: o.emptyHub ? [] : [hf, work, ctx],
+      catalogRows: o.emptyHub ? [] : managedMcpRows([hf, work, ctx]),
       groups:
         o.groups === "none"
           ? []
@@ -804,13 +804,10 @@ it("MCP 分组页顶部不再单独列出问题，原因写在出问题的卡片
 
 it("MCP 整页编辑里不能选的原有配置写明原因", async () => {
   mcpBoard.setup();
-  status.discovered = [
-    {
+  status.catalogRows.push(
+    originalMcpRow({
       id: "orphan",
       name: "orphan",
-      server: null,
-      issue: null,
-      managedId: null,
       sources: [
         {
           id: "src-orphan",
@@ -826,8 +823,8 @@ it("MCP 整页编辑里不能选的原有配置写明原因", async () => {
           gateway: true,
         },
       ],
-    },
-  ];
+    }),
+  );
   mcpBoard.render();
   await screen.findByRole("button", { name: "编辑 前端" });
   fireEvent.click(screen.getByRole("button", { name: "新建分组" }));

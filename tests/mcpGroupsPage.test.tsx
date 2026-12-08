@@ -11,7 +11,7 @@ import {
 } from "./mocks/tauri";
 import { setTarget } from "@/lib/api/transport";
 import type { ManagementStatus } from "@/lib/api/mcpManagement";
-import { rows } from "@/lib/api/mcpManagement";
+import { managedMcpRow, managedMcpRows, originalMcpRow } from "./mocks/mcp";
 
 let status: ManagementStatus;
 const entry = {
@@ -54,9 +54,8 @@ beforeEach(() => {
   setTarget({ id: "local", name: "本机", connected: true });
   status = {
     running: false,
-    entries: [entry],
+    catalogRows: [managedMcpRow(entry)],
     servers: [],
-    discovered: [],
     scanWarnings: [],
     groups: [group],
     activeGroups: {},
@@ -165,7 +164,7 @@ it("saving writes the group to the Agents already using it, and the Agent icon s
     name: "Two",
     definition: { type: "stdio", command: "two" },
   };
-  status.entries = [entry, second];
+  status.catalogRows = managedMcpRows([entry, second]);
   status.activeGroups = {
     claude: [{ groupId: "g1", entries: [entry], bindings: [] }],
   };
@@ -196,7 +195,7 @@ it("saving writes the group to the Agents already using it, and the Agent icon s
 });
 it("keeps the stop action when an active member is gone and re-applying cannot succeed", async () => {
   // "one" 已不在目录里：后端会以「分组包含已缺失的 MCP」拒绝重新应用
-  status.entries = [];
+  status.catalogRows = [];
   status.activeGroups = {
     claude: [{ groupId: "g1", entries: [entry], bindings: [] }],
   };
@@ -245,8 +244,8 @@ it("hides Agents whose management is off, but keeps a stop-only icon while one s
   );
 });
 it("records discovered MCP references without adopting or activating on save", async () => {
-  status.discovered = [
-    {
+  status.catalogRows.push(
+    originalMcpRow({
       id: "scanned",
       name: "Scan",
       sources: [
@@ -262,11 +261,8 @@ it("records discovered MCP references without adopting or activating on save", a
           definition: { command: "scan" },
         },
       ],
-      server: null,
-      issue: null,
-      managedId: null,
-    },
-  ];
+    }),
+  );
   await open();
   fireEvent.click(screen.getByRole("button", { name: "新建分组" }));
   fireEvent.change(screen.getByRole("textbox", { name: "分组名称" }), {
@@ -292,42 +288,6 @@ it("records discovered MCP references without adopting or activating on save", a
   });
   expect(methods()).not.toContain("setGroup");
 });
-it("does not duplicate Hub entries when group activation changes the native enabled field", () => {
-  const binding = {
-    id: entry.id,
-    agent: "codex",
-    path: "/test/config.toml",
-    project: null,
-    key: "Work",
-    original: null,
-    installed: { command: "work", enabled: true },
-  };
-  status.activeGroups = {
-    codex: [{ groupId: "g1", entries: [entry], bindings: [binding] }],
-  };
-  status.discovered = [
-    {
-      id: "changed",
-      name: "Work",
-      sources: [
-        {
-          ...binding,
-          id: "source",
-          scope: "用户全局",
-          enabled: true,
-          gateway: false,
-          definition: binding.installed,
-        },
-      ],
-      server: null,
-      issue: null,
-      managedId: null,
-    },
-  ];
-  expect(rows(status)).toHaveLength(1);
-  expect(rows(status)[0].sources).toHaveLength(1);
-});
-
 it("shows only group cards: no tabs and no Agent picker, single MCPs are added from the Hub", async () => {
   await open();
   expect(screen.queryByRole("tab")).not.toBeInTheDocument();
@@ -344,80 +304,21 @@ it("shows only group cards: no tabs and no Agent picker, single MCPs are added f
   expect(methods()).not.toContain("setGroup");
 });
 
-it("keeps reference identity and original definition after deployment changes scan order", () => {
-  const source = {
-    id: "source",
-    agent: "codex",
-    path: "/codex/config.toml",
-    project: null,
-    key: "Work",
-    scope: "用户全局",
-    gateway: false,
-    enabled: true,
-    definition: { command: "work" },
-  };
-  const reference = {
-    ...entry,
-    id: "original",
-    bindings: [
-      { ...source, original: source.definition, installed: source.definition },
-    ],
-  };
-  status.entries = [];
-  status.groups = [
-    { ...group, entryIds: ["original"], references: [reference] },
-  ];
-  status.discovered = [
-    {
-      id: "new-scan-id",
-      name: "Work",
-      server: null,
-      issue: null,
-      managedId: null,
-      sources: [
-        {
-          ...source,
-          id: "deployed",
-          agent: "claude",
-          path: "/claude.json",
-          definition: { command: "work", enabled: true },
-        },
-        source,
-      ],
-    },
-  ];
-  const result = rows(status);
-  expect(result).toHaveLength(1);
-  expect(result[0].managed).toBe(false);
-  expect(result[0].entry.id).toBe("original");
-  expect(result[0].entry.definition).toEqual({
-    type: "stdio",
-    command: "work",
-  });
-});
-
 it("switches to one Agent's view with its own MCP count and a single enable button", async () => {
-  status.discovered = [
-    {
-      id: "work",
-      name: "Work",
-      sources: [
-        {
-          id: "s1",
-          agent: "codex",
-          path: "/test/config.toml",
-          scope: "用户全局",
-          key: "Work",
-          enabled: true,
-          gateway: false,
-          project: null,
-          definition: { command: "work" },
-        },
-      ],
-      server: null,
-      issue: null,
-      managedId: "one",
-    },
+  status.catalogRows = [
+    managedMcpRow(entry, [
+      {
+        id: "s1",
+        agent: "codex",
+        path: "/test/config.toml",
+        scope: "用户全局",
+        key: "Work",
+        enabled: true,
+        gateway: false,
+        project: null,
+        definition: { command: "work" },
+      },
+    ]),
   ];
   await open();
   fireEvent.click(
@@ -486,6 +387,7 @@ it("stacks two MCP groups for one Agent instead of replacing the first", async (
       { name: "Claude Code 2" },
     ),
   ).toBeInTheDocument();
+  expect(screen.queryByText("有待应用修改")).not.toBeInTheDocument();
   // 停用一个，另一个继续生效
   fireEvent.click(
     within(card("开发")).getByRole("button", {
@@ -548,7 +450,7 @@ it("保存时别处改过：提示冲突，修改留在页面上；保存成功�
     name: "Two",
     definition: { type: "stdio", command: "two" },
   };
-  status.entries = [entry, second];
+  status.catalogRows = managedMcpRows([entry, second]);
   let conflict = true;
   const answer = handlers.get("mcp_request")!;
   handlers.set("mcp_request", (args) => {

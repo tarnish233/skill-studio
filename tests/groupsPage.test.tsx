@@ -55,6 +55,72 @@ it("creates a shared draft and saves the full rapid selection without activating
   );
   expect(switched()).toBe(false);
 });
+const toolkitSources = () => [
+  makeSkill({
+    id: "shared",
+    name: "toolkit",
+    sourcePath: "/home/u/.agents/skills/toolkit",
+    sourceIds: ["agent"],
+  }),
+  makeSkill({
+    id: "claude",
+    name: "toolkit",
+    sourcePath: "/home/u/.claude/skills/toolkit",
+    sourceIds: ["claude-code"],
+  }),
+];
+
+it("分组合并同内容选项，可显式选择来源并只保存该 ID", async () => {
+  setup();
+  handlers.set("scan_skills", toolkitSources);
+  handlers.set("save_group", (args) => makeGroup(args));
+  renderWithProviders(<GroupsPage />);
+  fireEvent.click(screen.getByRole("button", { name: "新建分组" }));
+  fireEvent.change(screen.getByLabelText("分组名称"), {
+    target: { value: "Dev" },
+  });
+  const option = await screen.findByRole("checkbox", { name: "toolkit" });
+  expect(screen.getByRole("img", { name: "来源：Agent" })).toBeVisible();
+  expect(screen.getByRole("img", { name: "来源：Claude Code" })).toBeVisible();
+  fireEvent.click(option);
+  const source = screen.getByRole("combobox", { name: "选择 toolkit 的来源" });
+  fireEvent.click(source);
+  expect(option).toBeChecked();
+  fireEvent.change(source, { target: { value: "claude" } });
+  fireEvent.click(screen.getByRole("button", { name: "保存" }));
+  await waitFor(() =>
+    expect(calls.find((c) => c.command === "save_group")?.args).toMatchObject({
+      skillIds: ["claude"],
+    }),
+  );
+});
+
+it("已保存的等价来源不会默默折成一个选中值，可以明确选保留哪一个", async () => {
+  setup();
+  handlers.set("scan_skills", toolkitSources);
+  handlers.set("list_groups", () => [
+    makeGroup({ id: "g1", name: "Dev", skillIds: ["shared", "claude"] }),
+  ]);
+  handlers.set("save_group", (args) =>
+    makeGroup({ ...args, id: args.groupId }),
+  );
+  renderWithProviders(<GroupsPage />);
+  fireEvent.click(await screen.findByRole("button", { name: "编辑 Dev" }));
+  expect(await screen.findByText("已绑定 2 个来源")).toBeVisible();
+  const source = screen.getByRole("combobox", { name: "选择 toolkit 的来源" });
+  expect(source).toHaveValue("");
+  expect(screen.getByRole("button", { name: "保存" })).toBeDisabled();
+  fireEvent.change(source, { target: { value: "claude" } });
+  expect(screen.queryByText("已绑定 2 个来源")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "保存" }));
+  await waitFor(() =>
+    expect(calls.find((c) => c.command === "save_group")?.args).toMatchObject({
+      skillIds: ["claude"],
+      expected: { skillIds: ["shared", "claude"] },
+    }),
+  );
+});
+
 it("分组卡片给出组内 token 体量，空组不显示这个徽标", async () => {
   handlers.set("list_agents", () => [claudeAgent, codexAgent]);
   handlers.set("scan_skills", () => [

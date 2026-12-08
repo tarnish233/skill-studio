@@ -4,6 +4,14 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { ListContainer, ListItemRow } from "@/components/common/ListItemRow";
 
+export interface MemberSelection {
+  selected: string[];
+  pinned: string[];
+  saved: string[];
+  disabled?: boolean;
+  update: (change: (previous: string[]) => string[]) => void;
+}
+
 export interface ChecklistItem {
   id: string;
   name: string;
@@ -15,6 +23,8 @@ export interface ChecklistItem {
   marks?: ReactNode;
   /** 右侧的数量徽标，如分组的成员数 */
   badge?: string;
+  /** 行内操作，不触发该行的勾选 */
+  action?: ReactNode;
   /** 不能选的原因；已选中的仍可取消 */
   disabledReason?: string;
 }
@@ -111,6 +121,14 @@ export function MemberChecklist({
                     </p>
                   )}
                 </div>
+                {item.action && (
+                  <div
+                    className="shrink-0"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    {item.action}
+                  </div>
+                )}
                 {item.badge && (
                   <Badge variant="outline" className="h-4 px-1.5 text-[10px]">
                     {item.badge}

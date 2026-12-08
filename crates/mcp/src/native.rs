@@ -1,6 +1,7 @@
 //! Native MCP definitions retain client-specific fields; gateway compatibility is separate.
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
+use std::path::Path;
 use toml_edit::{DocumentMut, Item};
 
 pub fn canonical(value: &Value, agent: &str) -> Value {
@@ -48,6 +49,54 @@ pub fn canonical(value: &Value, agent: &str) -> Value {
     }
     value
 }
+
+/// Identity for native direct connections, not a gateway compatibility check or a write snapshot.
+pub(crate) struct ConnectionKey {
+    pub definition: Value,
+    pub contextual: bool,
+}
+
+pub(crate) fn connection_key(value: &Value, agent: &str) -> ConnectionKey {
+    let mut definition = canonical(value, agent);
+    if let Some(map) = definition.as_object_mut() {
+        // Valid enable flags belong to a source, not its connection. Keep malformed fields distinct.
+        if map.get("enabled").is_some_and(Value::is_boolean) {
+            map.remove("enabled");
+        }
+        match map.get("type").and_then(Value::as_str) {
+            Some("stdio") => {
+                map.entry("args").or_insert(json!([]));
+                map.entry("env").or_insert(json!({}));
+                map.entry("cwd").or_insert(Value::Null);
+            }
+            Some("http" | "sse") => {
+                map.entry("headers").or_insert(json!({}));
+            }
+            _ => {}
+        }
+    }
+    let contextual = contains_expansion(&definition)
+        || definition["cwd"]
+            .as_str()
+            .is_some_and(|cwd| !Path::new(cwd).is_absolute())
+        || definition["command"].as_str().is_some_and(|command| {
+            command.contains(['/', '\\']) && !Path::new(command).is_absolute()
+        });
+    ConnectionKey {
+        definition,
+        contextual,
+    }
+}
+
+pub(crate) fn contains_expansion(value: &Value) -> bool {
+    match value {
+        Value::String(s) => s.contains("${") || s.contains("{env:") || s.contains("{file:"),
+        Value::Array(a) => a.iter().any(contains_expansion),
+        Value::Object(o) => o.values().any(contains_expansion),
+        _ => false,
+    }
+}
+
 pub fn validate(value: &Value) -> Result<()> {
     if crate::discovery::is_codex_builtin(value) {
         bail!("Codex 内置服务由 Codex 管理，不能托管或修改");
@@ -460,6 +509,21 @@ mod tests {
         assert_eq!(parsed.as_array().unwrap().len(), 2);
         assert_eq!(parsed[0]["definition"]["headers"]["Authorization"], "key");
     }
+    #[test]
+    fn pi_uses_enabled_not_the_legacy_disabled_flag() {
+        for state in [true, false] {
+            let definition = canonical(
+                &json!({"command":"demo","enabled":state,"disabled":state}),
+                "pi",
+            );
+            assert_eq!(definition["enabled"], state);
+            assert_eq!(enabled(&definition, "pi"), state);
+        }
+        let definition = canonical(&json!({"command":"demo","disabled":true}), "pi");
+        assert!(definition.get("enabled").is_none());
+        assert!(enabled(&definition, "pi"));
+    }
+
     #[test]
     fn malformed_roots_and_values_fail_before_writing() {
         assert!(patch(

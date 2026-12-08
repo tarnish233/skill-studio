@@ -191,7 +191,6 @@ pub fn status(state: &AppState, gateway: Option<Value>) -> Result<Value, String>
     value["groupIssues"] = json!(management::groups::issues(&catalog));
     value["projects"] = json!(catalog.projects);
     value["projectIssues"] = json!(management::projects::issues(&catalog));
-    value["entries"] = json!(catalog.entries);
     value["groups"] = json!(catalog.groups);
     value["backups"] = json!(catalog
         .backups
@@ -203,7 +202,7 @@ pub fn status(state: &AppState, gateway: Option<Value>) -> Result<Value, String>
         }))
         .collect::<Vec<_>>());
     value["activeGroups"] = json!(catalog.active_groups);
-    value["discovered"] = json!(scanned.discovered);
+    value["catalogRows"] = json!(management::catalog_rows(&catalog, &scanned.discovered));
     value["builtins"] = json!(scanned.builtins);
     value["scanWarnings"] = json!(warnings);
     Ok(value)
@@ -228,7 +227,7 @@ pub fn gateway_issue(entry: &Entry) -> Option<String> {
 pub struct ImportRef {
     pub id: String,
     pub definition: Value,
-    #[serde(default)]
+    /// The catalog's primary source comes first; the rest are equivalent alternatives.
     pub source_ids: Vec<String>,
 }
 
@@ -246,31 +245,37 @@ fn scanned_imports(
     let scanned = discovery::scan(&files, &[], dir);
     let mut imports = vec![];
     for requested in requested {
-        let found = scanned
+        let primary_id = requested
+            .source_ids
+            .first()
+            .context("缺少 MCP 来源，请刷新后重试")?;
+        let (found, source) = scanned
             .discovered
             .iter()
-            .find(|d| {
-                d.id == requested.id
-                    || d.sources
-                        .iter()
-                        .any(|source| requested.source_ids.contains(&source.id))
+            .find_map(|found| {
+                found
+                    .sources
+                    .iter()
+                    .find(|source| &source.id == primary_id)
+                    .map(|source| (found, source))
             })
             .context("MCP 来源已变化，请刷新后重试")?;
-        let source = found
+        let definition = native::canonical(&source.definition, &source.agent);
+        anyhow::ensure!(
+            definition == requested.definition,
+            "MCP 来源已变化，请刷新后重试"
+        );
+        let sources: Vec<_> = found
             .sources
             .iter()
-            .find(|source| {
-                native::canonical(&source.definition, &source.agent) == requested.definition
-            })
-            .context("MCP 来源已变化，请刷新后重试")?;
+            .filter(|s| requested.source_ids.contains(&s.id))
+            .collect();
         anyhow::ensure!(
-            !found.sources.iter().any(|s| s.gateway),
+            !sources.iter().any(|s| s.gateway),
             "请先在 Hub 管理此网关入口"
         );
-        let definition = native::canonical(&source.definition, &source.agent);
-        let bindings = found
-            .sources
-            .iter()
+        let bindings = sources
+            .into_iter()
             .map(|s| management::Binding {
                 id: s.id.clone(),
                 agent: s.agent.clone(),
@@ -283,7 +288,7 @@ fn scanned_imports(
             .collect();
         imports.push(Entry {
             id: requested.id.clone(),
-            name: found.name.clone(),
+            name: source.key.clone(),
             mode: "direct".into(),
             definition,
             oauth: false,

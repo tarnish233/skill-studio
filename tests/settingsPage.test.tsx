@@ -68,9 +68,8 @@ it("after lowering the retention, shows the backups the backend kept instead of 
     method === "list"
       ? {
           running: false,
-          entries: [],
+          catalogRows: [],
           servers: [],
-          discovered: [],
           scanWarnings: [],
           backups: Array.from({ length: mcpBackups }, (_, i) => ({
             id: `b${i}`,

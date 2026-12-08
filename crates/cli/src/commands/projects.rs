@@ -118,7 +118,7 @@ fn list_projects(ctx: &Ctx) -> Result<Report, CliError> {
         let pending = state.as_ref().is_some_and(|s| !s.pending.is_empty());
         let issues = state.as_ref().is_some_and(|s| s.issue.is_some());
         let missing = view::project_missing(&data, project);
-        let members = view::project_members(&data.config, project).len();
+        let members = view::project_member_count(&data, project);
         let mut parts = vec![
             project.name.clone(),
             home(&project.root),
@@ -153,7 +153,7 @@ fn show(ctx: &Ctx, input: &str) -> Result<Report, CliError> {
     let (skills, groups) = names(&data, project);
     let deployment = view::project_state(&data, project);
     let missing = view::project_missing(&data, project);
-    let members = view::project_members(&data.config, project).len();
+    let members = view::project_member_count(&data, project);
 
     let mut text = format!("{}（{}）", project.name, home(&project.root));
     let _ = write!(

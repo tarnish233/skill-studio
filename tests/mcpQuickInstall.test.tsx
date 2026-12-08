@@ -1,4 +1,5 @@
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { managedMcpRows } from "./mocks/mcp";
 import { beforeEach, afterEach, expect, it } from "vitest";
 import { McpPage } from "@/pages/McpPage";
 import { calls, handlers } from "./mocks/tauri";
@@ -24,16 +25,16 @@ const save = () =>
 beforeEach(() => {
   status = {
     running: false,
-    entries: [],
+    catalogRows: [],
     servers: [],
-    discovered: [],
     scanWarnings: [],
   };
   handlers.set("mcp_request", ({ method, params }) => {
     if (method === "list") return status;
     if (method === "parse") return [parsed];
     if (method === "gatewayCheck") return { issue: null };
-    if (method === "saveEntry") status = { ...status, entries: [params.entry] };
+    if (method === "saveEntry")
+      status = { ...status, catalogRows: managedMcpRows([params.entry]) };
     if (method === "login") return { url: "https://login.example/authorize" };
     return null;
   });
@@ -170,7 +171,8 @@ it("prefills a reviewed Registry result without installing or starting it", asyn
         nextCursor: null,
       };
     }
-    if (method === "saveEntry") status = { ...status, entries: [params.entry] };
+    if (method === "saveEntry")
+      status = { ...status, catalogRows: managedMcpRows([params.entry]) };
     return null;
   });
   renderWithProviders(<McpPage />);
