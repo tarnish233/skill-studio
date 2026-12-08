@@ -89,6 +89,9 @@ impl Server {
             while !done.load(Ordering::Relaxed) && Instant::now() < deadline {
                 match listener.accept() {
                     Ok((mut stream, _)) => {
+                        // Windows can inherit the listener's nonblocking mode. The
+                        // request reader needs blocking reads with its own timeout.
+                        stream.set_nonblocking(false).unwrap();
                         let request = read_request(&mut stream);
                         if matches!(behavior, Behavior::Hang) {
                             thread::sleep(Duration::from_secs(2));
